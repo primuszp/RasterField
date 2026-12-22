@@ -58,6 +58,9 @@ section and its cut and fill volumes, and every place where a rule is broken is 
 **Buffer zone…** makes a zone around a layer's lines; **Combine zones…** gives the union, intersection or
 difference of two zone layers. Zonal statistics work on the result.
 
+**Analysis → Forest access…** plans a permanent skid trail network from the roads for selection forestry and
+measures the opened-up area with a buffer (percent, hectares, m/ha). See [docs/FELTARAS.md](docs/FELTARAS.md) (Hungarian).
+
 See [use, method and limits](docs/SEMLEGES-VONAL.md) (Hungarian).
 
 ## Library

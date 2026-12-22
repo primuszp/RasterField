@@ -22,6 +22,17 @@ namespace RasterField
             return lines.Length == 0 ? null : new MultiLineString(lines).AsText();
         }
 
+        /// <summary>The lines of two <see cref="Lines"/> texts together.</summary>
+        public static string JoinLines(string a, string b) => new MultiLineString(LineStrings(a).Concat(LineStrings(b)).ToArray()).AsText();
+
+        /// <summary>The vertices of each line of a <see cref="Lines"/> text.</summary>
+        public static IEnumerable<IReadOnlyList<(double X, double Y)>> LinePoints(string wkt) => LineStrings(wkt).Select(l => l.Coordinates.Select(c => (c.X, c.Y)).ToList());
+
+        /// <summary>Total length of the lines inside an area.</summary>
+        public static double Length(string wkt, Geometry area) => LineStrings(wkt).Sum(l => OverlayNGRobust.Overlay(l, area, SpatialFunction.Intersection).Length);
+
+        private static IEnumerable<LineString> LineStrings(string wkt) => LinearComponentExtracter.GetLines(new WKTReader().Read(wkt)).Cast<LineString>();
+
         /// <summary>Whether a layer has polygons to work with.</summary>
         public static bool HasZones(ErvDocument document) => document.Objects.Any(o => o is VectorPolygon or VectorMapPolygon or VectorBox);
 

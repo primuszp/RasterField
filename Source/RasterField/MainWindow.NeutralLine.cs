@@ -477,10 +477,11 @@ namespace RasterField
             catch (Exception ex) { if (ReferenceEquals(_neutralCts, cts)) SetNeutralStage(NeutralStage.Failed, ex.Message); }
         }
 
-        private async Task<(Raster Raster, RasterLayer Source)?> NeutralSourceAsync()
+        private async Task<(Raster Raster, RasterLayer Source)?> NeutralSourceAsync(string? tool = null)
         {
+            tool ??= T("Neutral line");
             UseElevationSourceForTerrain();
-            var loaded = await TryGetLoadedRasterAsync(T("Neutral line"));
+            var loaded = await TryGetLoadedRasterAsync(tool);
             if (loaded == null) return null;
             var source = _view.ActiveLayer!;
             var bands = source.Document.Header.RasterInfo.Bands;
@@ -488,7 +489,7 @@ namespace RasterField
             var (usable, note) = NeutralUnits(source.Document.Header.CoordinateSpace, zUnits);
             if (!usable)
             {
-                await MessageAsync(T("Neutral line"), T("Neutral lines need horizontal and elevation units in metres: geographic (degree) coordinates and feet are not supported."));
+                await MessageAsync(tool, T("Coordinates and elevations must be in metres; degrees and feet are not supported."));
                 return null;
             }
             _neutralUnitNote = note;

@@ -18,17 +18,22 @@ namespace RasterField
         private readonly NumericUpDown _zoneWidth = new() { Value = 20, Minimum = 0.01m, Maximum = 100000, Increment = 5, FormatString = "0.##", Width = 120 };
 
         /// <summary>The recipe holds the geometry itself, so the zone outlives the layers it was made from.</summary>
-        private static LayerRecipe ZoneRecipe(RasterLayer source, string name, string wkt, double distance) =>
-            new("zone", source, new Dictionary<string, string> { ["name"] = name, ["geometry"] = wkt, ["distance"] = LayerRecipe.Num(distance) });
+        private static LayerRecipe ZoneRecipe(RasterLayer source, string name, string wkt, double distance, string? area = null)
+        {
+            var recipe = new LayerRecipe("zone", source, new Dictionary<string, string> { ["name"] = name, ["geometry"] = wkt, ["distance"] = LayerRecipe.Num(distance) });
+            if (area != null) recipe.Parameters["area"] = area; // an opened-up area: cut to this one (empty: the terrain) and measured
+            return recipe;
+        }
 
         private static async Task<RecipeResult> ComputeZoneAsync(RasterLayer source, LayerRecipe recipe, CancellationToken token)
         {
             double distance = recipe.Get("distance", 0.0);
             var document = VectorDocumentLike(source);
+            if (recipe.Parameters.TryGetValue("area", out var area)) return await ComputeOpenedAreaAsync(source, recipe, area, token);
             string unit = L.UnitName(document.Header.CoordinateSpace.EffectiveUnits);
             var polygons = await Task.Run(() => ZoneGeometry.ToPolygons(ZoneGeometry.Buffer(recipe.Parameters["geometry"], distance), unit).ToList(), token);
             if (polygons.Count == 0) throw new InvalidOperationException(T("The result is empty."));
-            foreach (var polygon in polygons) document.Objects.Add(polygon);
+            foreach (var polygon in polygons) { if (recipe.Get("outline", false)) polygon.Fill = 0; document.Objects.Add(polygon); }
             string name = recipe.Get("name", "");
             if (distance > 0) name = L.F("Buffer {0:0.##}", distance) + " · " + name;
             return new RecipeResult(null, document, null, null, name, name, SeriesColors[distance > 0 ? 3 : 1]);
@@ -39,7 +44,7 @@ namespace RasterField
             _zoneWidth.Value = (decimal)recipe.Get("distance", 20.0);
             _zoneWidth.Minimum = 0; // a combined zone may stay as it is
             var updated = await AskZoneAsync(T("Buffer zone"), T("Recompute"), (L.F("Distance ({0})", DistanceUnit()), _zoneWidth));
-            return updated ? ZoneRecipe((RasterLayer)recipe.Source, recipe.Get("name", ""), recipe.Parameters["geometry"], (double)(_zoneWidth.Value ?? 0)) : null;
+            return updated ? new LayerRecipe("zone", recipe.Source, new Dictionary<string, string>(recipe.Parameters) { ["distance"] = LayerRecipe.Num((double)(_zoneWidth.Value ?? 0)) }) : null;
         }
 
         private Task<bool> AskZoneAsync(string title, string action, params (string Label, Control Field)[] rows)

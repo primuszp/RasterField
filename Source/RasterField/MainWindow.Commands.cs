@@ -202,6 +202,7 @@ namespace RasterField
                     new Cmd("_Stream network…", () => _ = GenerateStreamNetworkAsync())),
                 new Cmd("Generate _contours…", () => _ = GenerateContoursAsync()),
                 new Cmd("Neutral line…", () => SetPathTool(_view.PathToolMode == PathTool.NeutralLine ? PathTool.None : PathTool.NeutralLine), isChecked: () => _view.PathToolMode == PathTool.NeutralLine),
+                new Cmd("Forest access…", () => ShowAccessPanel()),
                 new Cmd("_Buffer zone…", () => _ = BufferAsync()),
                 new Cmd("Combine _zones…", () => _ = CombineZonesAsync()));
 

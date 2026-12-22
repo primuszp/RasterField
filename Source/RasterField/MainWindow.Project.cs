@@ -59,6 +59,8 @@ namespace RasterField
                     return NeutralDesignRecipeResult(src, recipe);
                 case "zone":
                     return await ComputeZoneAsync(src, recipe, cancellationToken);
+                case "skid-trails":
+                    return await ComputeSkidTrailsAsync(src, recipe, cancellationToken);
                 case "road-curve":
                     return await ComputeRoadCurveAsync(src, recipe, cancellationToken);
                 case "bezier":
@@ -253,7 +255,7 @@ namespace RasterField
 
         private Task RunRecipeAsync(LayerRecipe recipe, string busyText, Action<RecipeResult> done) =>
             RunBusyAsync(busyText, T("Operation failed"), T("Operation cancelled."), token => ComputeRecipeAsync(recipe, token),
-                r => { done(r); return Task.CompletedTask; }, cancellable: recipe.Operation is "bezier" or "filter" or "flowdir" or "flowacc" or "streams");
+                r => { done(r); return Task.CompletedTask; }, cancellable: recipe.Operation is "bezier" or "filter" or "flowdir" or "flowacc" or "streams" or "skid-trails");
 
         private object AddRecipeResult(LayerRecipe recipe, RecipeResult r)
         {
@@ -343,6 +345,7 @@ namespace RasterField
                 "slope" => await AskSlopeRecipeAsync(src, recipe),
                 "hillshade" => await AskHillshadeRecipeAsync(src, recipe),
                 "zone" => await AskZoneRecipeAsync(recipe),
+                "skid-trails" => ShowAccessPanel(recipe),
                 "road-curve" => await AskRoadCurveRecipeAsync(recipe),
                 "filter" => await ShowFilterDialogAsync(src, recipe),
                 "curvature" => await ShowCurvatureDialogAsync() is CurvatureType t

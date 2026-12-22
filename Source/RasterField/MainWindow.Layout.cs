@@ -346,12 +346,12 @@ namespace RasterField
             var measurePanel = new StackPanel { Margin = new Thickness(10, 4, 10, 10), Spacing = 8, Children = { measureTools, zonalLayerBtn, measureHint } };
             var measureTab = new TabItem { Header = T("Measure / zone"), Content = new ScrollViewer { Content = measurePanel } };
 
-            _analysisTabs.ItemsSource = new[] { identifyTab, profileTab, measureTab, BuildNeutralLineTab() };
+            _analysisTabs.ItemsSource = new[] { identifyTab, profileTab, measureTab, BuildNeutralLineTab(), BuildAccessTab() };
             _analysisTabs.SelectedIndex = 0;
-            // A segmented strip: four equal pills in one row when the dock is wide enough, else 2 × 2.
+            // A segmented strip: equal pills, in one row when the dock is wide enough.
             _analysisTabs.Classes.Add("segmented");
             Avalonia.Controls.Primitives.UniformGrid? tabStrip = null;
-            int TabColumns() => _analysisTabs.Bounds.Width >= 400 ? 4 : 2;
+            int TabColumns() => _analysisTabs.Bounds.Width >= 500 ? 5 : _analysisTabs.Bounds.Width >= 400 ? 3 : 2;
             _analysisTabs.ItemsPanel = new Avalonia.Controls.Templates.FuncTemplate<Panel?>(() =>
                 tabStrip = new Avalonia.Controls.Primitives.UniformGrid { Columns = TabColumns(), Margin = new Thickness(10, 4, 10, 6) });
             _analysisTabs.SizeChanged += (_, _) => { if (tabStrip != null) tabStrip.Columns = TabColumns(); };

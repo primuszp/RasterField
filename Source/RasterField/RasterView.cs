@@ -2005,7 +2005,8 @@ namespace RasterField
                 {
                     case VectorPoint p: DrawVectorPoint(context, active, strokeBrush, p); break;
                     case VectorPolyObject poly:
-                        DrawVectorPoly(context, active, objectPen, fillBrush, poly);
+                        // An opened-up area is full of holes: without an outline, the cuts that join them do not show.
+                        DrawVectorPoly(context, active, layer.Recipe?.Parameters.ContainsKey("area") == true && poly is VectorPolygon ? null : objectPen, fillBrush, poly);
                         if (labels?[i] is string label) DrawLineLabel(context, active, strokeBrush, poly, label);
                         break;
                     case VectorRectangleObject rect: DrawVectorRect(context, active, pen, fillBrush, rect); break;
@@ -2022,7 +2023,7 @@ namespace RasterField
             context.DrawEllipse(brush, new Pen(Brushes.Black, 1), pt, r, r);
         }
 
-        private void DrawVectorPoly(DrawingContext context, RasterLayer active, Pen pen, IBrush fillBrush, VectorPolyObject poly)
+        private void DrawVectorPoly(DrawingContext context, RasterLayer active, Pen? pen, IBrush fillBrush, VectorPolyObject poly)
         {
             if (poly.Page || poly.Points.Count < 2) return;
 

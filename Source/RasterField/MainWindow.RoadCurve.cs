@@ -45,12 +45,18 @@ namespace RasterField
             return rules == null ? null : RoadCurveRecipe(design, rules);
         }
 
-        private Task CreateRoadCurveAsync(LayerRecipe recipe) => RunRecipeAsync(recipe, T("Fitting curves…"), result =>
+        private async Task<bool> CreateRoadCurveAsync(LayerRecipe recipe, bool showSection = true)
         {
-            var layer = (VectorLayer)AddRecipeResult(recipe, result);
-            layer.LineWidth = 3;
-            ShowRoadSection(layer.Name, result);
-        });
+            bool made = false;
+            await RunRecipeAsync(recipe, T("Fitting curves…"), result =>
+            {
+                var layer = (VectorLayer)AddRecipeResult(recipe, result);
+                layer.LineWidth = 3;
+                if (showSection) ShowRoadSection(layer.Name, result);
+                made = true;
+            });
+            return made;
+        }
 
         private void ShowRoadSection(string name, RecipeResult result)
         {

@@ -114,7 +114,7 @@ namespace RasterField
                 _designPickingStart = true;
                 SetPathTool(PathTool.NeutralLine);
                 ForgetPointA();
-                _designStatus.Text = T("Click the map or the end of a finished line.");
+                _designStatus.Text = T("Click the map or a finished line.");
                 UpdateDesignControls();
                 ShowDesignStatus();
             };
@@ -179,14 +179,27 @@ namespace RasterField
                 {
                     var layer = FinishDesign();
                     if (layer == null) return;
-                    if (_designRules.Rules is { MinimumRadius: > 0 } limits) await CreateRoadCurveAsync(RoadCurveRecipe(layer.Recipe!, limits));
-                    else ShowLongitudinalSection(layer);
+                    bool network = _accessPickingRoad; // one road of many: its section stays in the layer menu
+                    if (_designRules.Rules is { MinimumRadius: > 0 } limits)
+                    {
+                        if (await CreateRoadCurveAsync(RoadCurveRecipe(layer.Recipe!, limits), !network)) _view.SetVectorLayerVisible(layer, false); // the axis replaces it
+                    }
+                    else if (!network) ShowLongitudinalSection(layer);
+                    if (network)
+                    {
+                        var road = _view.VectorLayers.LastOrDefault(l => l.Recipe?.Operation == "road-curve" && l.Recipe.Get("design", "") == layer.Recipe!.Get("design", "")) ?? layer;
+                        road.Name = Enumerable.Range(1, int.MaxValue).Select(n => L.F("Road {0}", n)).First(name => _view.VectorLayers.All(l => l.Name != name));
+                        ShowAccessPanel();
+                        RefreshAccess();
+                        QueueRebuildLayersPanel();
+                    }
                 }
             };
             _designDiscard.Click += async (_, _) =>
             {
                 if (_designSession != null && _designSession.Segments.Count > 0 &&
                     !await ConfirmAsync(T("Neutral line"), T("Discard the current working line?"), T("Discard trial"))) return;
+                _accessPickingRoad = false;
                 ClearDesign();
                 SetPathTool(PathTool.None);
             };
@@ -271,7 +284,7 @@ namespace RasterField
             {
                 if (_designSession != null && !DesignSourceValid()) { PauseDesign(); return; }
                 bool resume = _designPaused && _designSession != null;
-                if (_designSession == null) { _designPickingStart = true; _designStatus.Text = T("Click the map or the end of a finished line."); }
+                if (_designSession == null) { _designPickingStart = true; _designStatus.Text = T("Click the map or a finished line."); }
                 _designPaused = false;
                 _view.NeutralDesignActive = true;
                 _view.NeutralGuideActive = false;
@@ -621,6 +634,7 @@ namespace RasterField
         {
             StopContinuousDesign(); _designPickingTarget = false;
             _designCts?.Cancel(); _designGeneration++;
+            if (_designSession == null) _accessPickingRoad = false;
             _designBusy = false; _designPaused = true;
             _view.NeutralDesignActive = false;
             _designPickingStart = false;
@@ -786,14 +800,34 @@ namespace RasterField
             ShowNeutralHandles();
         }
 
+        private IEnumerable<VectorPolyline> FinishedLines() =>
+            _view.VectorLayers.Where(l => l.IsVisible && (l.DesignData != null || l.Recipe?.Operation is "neutral-design" or "road-curve"))
+                .SelectMany(l => l.Document.Objects.OfType<VectorPolyline>()).Where(p => p.Points.Count >= 2);
+
+        /// <summary>While an end is being picked, a click near a finished line lands exactly on it, so that roads can branch anywhere.</summary>
+        private (double X, double Y) SnapToFinishedLine(double x, double y)
+        {
+            if (_designSession != null || !_designPickingStart || _view.GetViewState() is not { } view) return (x, y);
+            var best = (X: x, Y: y);
+            double nearest = 12 * view.WorldPerPixel; // the same reach as the handles at the line ends
+            foreach (var line in FinishedLines())
+                for (int i = 1; i < line.Points.Count; i++)
+                {
+                    var (a, b) = (line.Points[i - 1], line.Points[i]);
+                    double dx = b.X - a.X, dy = b.Y - a.Y, square = dx * dx + dy * dy;
+                    double t = square == 0 ? 0 : Math.Clamp(((x - a.X) * dx + (y - a.Y) * dy) / square, 0, 1);
+                    double px = a.X + t * dx, py = a.Y + t * dy, distance = Math.Sqrt((x - px) * (x - px) + (y - py) * (y - py));
+                    if (distance < nearest) { nearest = distance; best = (px, py); }
+                }
+            return best;
+        }
+
         /// <summary>Grab points: both ends of the working line, or the ends of finished lines while a start is being picked.</summary>
         private void ShowNeutralHandles() => _view.SetNeutralHandles(
             _designSession is { Segments.Count: > 0 } session
                 ? _activeDesignDraft?.Visible == false ? Array.Empty<(double, double)>() : new[] { (session.Vertices[0].X, session.Vertices[0].Y), (session.End.X, session.End.Y) }
             : _designSession == null && _designPickingStart
-                ? _view.VectorLayers.Where(l => l.IsVisible && (l.DesignData != null || l.Recipe?.Operation is "neutral-design" or "road-curve"))
-                    .SelectMany(l => l.Document.Objects.OfType<VectorPolyline>()).Where(p => p.Points.Count >= 2)
-                    .SelectMany(p => new[] { p.Points[0], p.Points[^1] }).Distinct().ToArray()
+                ? FinishedLines().SelectMany(p => new[] { p.Points[0], p.Points[^1] }).Distinct().ToArray()
             : Array.Empty<(double, double)>());
     }
 }

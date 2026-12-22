@@ -199,6 +199,55 @@ public sealed class NeutralDesignUiTests
         }), CancellationToken.None);
 
     [Fact]
+    public Task Forest_access_plans_trails_measures_the_opened_area_and_updates_in_place() => _session.Dispatch(() =>
+        WithTerrain(async (window, view, directory) =>
+        {
+            Field<ListBox>(window, "_designMode").SelectedIndex = 1;
+            Field<RoadRulesEditor>(window, "_designRules").Rules = new RoadRules { MinimumRadius = 4, MaximumGradePercent = 5 };
+            Field<NumericUpDown>(window, "_designStep").Value = 5;
+            await Call(window, "DispatchNeutralPointAsync", 30.0, 60.0);
+            await Call(window, "DispatchNeutralPointAsync", 60.0, 60.0);
+            Invoke(window, "FinishDesign");
+            var road = view.VectorLayers.Single();
+
+            // A second road may branch off anywhere along the first one.
+            view.SetViewState(60, 60, 0.25);
+            Invoke(window, "SetPathTool", PathTool.NeutralLine);
+            var line = road.Document.Objects.OfType<VectorPolyline>().Single().Points;
+            var middle = ((line[2].X + line[3].X) / 2, (line[2].Y + line[3].Y) / 2);
+            var snapped = ((double X, double Y))Invoke(window, "SnapToFinishedLine", middle.Item1 + 0.5, middle.Item2 + 0.5)!;
+            Assert.InRange(Math.Abs((line[3].X - line[2].X) * (snapped.Y - line[2].Y) - (line[3].Y - line[2].Y) * (snapped.X - line[2].X)), 0, 1e-6);
+            Assert.Equal((100.0, 10.0), Invoke(window, "SnapToFinishedLine", 100.0, 10.0));
+
+            Field<NumericUpDown>(window, "_accessReach").Value = 5;
+            Field<NumericUpDown>(window, "_accessLength").Value = 40;
+            await Call(window, "PlanSkidTrailsAsync");
+            var layers = view.VectorLayers.ToArray();
+            Assert.Equal(3, layers.Length);
+            var zone = layers.Single(l => l.Recipe!.Operation == "zone");
+            var trails = layers.Single(l => l.Recipe!.Operation == "skid-trails");
+            Assert.True(view.DrawOrder.ToList().IndexOf(zone) < view.DrawOrder.ToList().IndexOf(road)); // the lines stay on top
+            double small = ZoneGeometry.Zones(zone.Document).Area;
+            Assert.InRange(small, 2000, 120 * 120);
+            Assert.Contains(((int)(100 * small / 14400)).ToString(System.Globalization.CultureInfo.InvariantCulture), zone.Lineage); // the percentage shown is the buffer's share of the terrain
+            Assert.DoesNotContain(trails, Field<System.Collections.Generic.Dictionary<VectorLayer, bool>>(window, "_accessRoadChoices").Keys);
+
+            Field<NumericUpDown>(window, "_accessLength").Value = 80;
+            await Call(window, "PlanSkidTrailsAsync");
+            Assert.Equal(3, view.VectorLayers.Count);
+            Assert.True(ZoneGeometry.Zones(zone.Document).Area > small);
+
+            string project = Path.Combine(directory, "access.rfproj");
+            typeof(MainWindow).GetField("_projectPath", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(window, project);
+            await Call(window, "SaveProjectAsync", false);
+            using var restored = new MainWindow();
+            await restored.LoadProjectAsync(project);
+            var again = Field<RasterView>(restored, "_view").VectorLayers.ToArray();
+            Assert.Equal(trails.Lineage, again.Single(l => l.Recipe?.Operation == "skid-trails").Lineage);
+            Assert.Equal(ZoneGeometry.Zones(zone.Document).Area, ZoneGeometry.Zones(again.Single(l => l.Recipe?.Operation == "zone").Document).Area, 3);
+        }), CancellationToken.None);
+
+    [Fact]
     public Task Two_picked_points_give_a_reviewable_line_a_layer_and_its_section() => _session.Dispatch(() =>
         WithTerrain(async (window, view, _) =>
         {

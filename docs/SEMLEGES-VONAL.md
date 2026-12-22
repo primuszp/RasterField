@@ -19,7 +19,7 @@ onnan folytatódik. Ugyanezt teszi a **Folytatás a másik végén** gomb. A ké
   eredeti előjellel. Rajzolás közben a kis hossz-szelvény a másik vég felől indul.
 - A **Vissza** előbb az új végen tett kattintásokat vonja vissza, majd visszalép az előző végre. A végváltásnak nincs **Újra** lépése.
 - Kezdőpont kijelölésekor a kész semleges vonalak és nyomvonalak végei is fogók: így az új vonal, akár más
-  meredekséggel, pontosan ott indul.
+  meredekséggel, pontosan ott indul. A kész vonal közepére kattintva a pont ráugrik a vonalra, így bárhol leágazhatsz.
 
 Az előrerajzolt vonal az első olyan szakasz előtt megáll, amely döntést kér: figyelmeztetés
 (éles forduló, önmetszés, a megengedettnél nagyobb tereptől való eltérés) vagy hiányos terep.
