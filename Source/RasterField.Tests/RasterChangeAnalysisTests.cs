@@ -42,6 +42,21 @@ namespace RasterField.Tests
         }
 
         [Fact]
+        public void Different_grids_share_a_system_but_different_projections_do_not_and_the_cell_area_can_be_given()
+        {
+            ErsDocument Doc(int n, string projection) => ErsDocument.Create(new Raster(n, n), 0, 0, 1, 1, projection: projection);
+            var other = RasterGridCompatibility.Check(Doc(2, "EPSG:23700"), Doc(3, "EPSG:23700"));
+            Assert.False(other.IsCompatible);
+            Assert.True(other.SameCoordinateSystem);
+            Assert.False(RasterGridCompatibility.Check(Doc(2, "EPSG:23700"), Doc(3, "EPSG:3857")).SameCoordinateSystem);
+
+            var geo = new RasterGeoReference(2, 2, 19, 0.001, 0, 47, 0, -0.001);
+            var result = RasterChangeAnalysis.Compute(new Raster(2, 2, FlatTens), new Raster(2, 2, ChangedValues), geo, cellArea: 50);
+            Assert.Equal(200, result.FillVolume, 8);
+            Assert.Equal(100, result.CutVolume, 8);
+        }
+
+        [Fact]
         public void Polygon_mask_only_includes_cell_centres_inside_zone()
         {
             var first = new Raster(3, 2, new float[6]);

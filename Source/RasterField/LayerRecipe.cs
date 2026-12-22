@@ -11,10 +11,11 @@ namespace RasterField
     /// </summary>
     public sealed class LayerRecipe
     {
-        public LayerRecipe(string operation, object source, IDictionary<string, string>? parameters = null)
+        public LayerRecipe(string operation, object source, IDictionary<string, string>? parameters = null, RasterLayer? second = null)
         {
             Operation = operation ?? throw new ArgumentNullException(nameof(operation));
             Source = source ?? throw new ArgumentNullException(nameof(source));
+            Second = second;
             Parameters = parameters != null ? new Dictionary<string, string>(parameters) : new Dictionary<string, string>();
         }
 
@@ -23,6 +24,9 @@ namespace RasterField
 
         /// <summary>The source layer (a <see cref="RasterLayer"/>).</summary>
         public object Source { get; }
+
+        /// <summary>The other layer of a two-layer band math.</summary>
+        public RasterLayer? Second { get; }
 
         /// <summary>Parameters as invariant strings.</summary>
         public Dictionary<string, string> Parameters { get; }

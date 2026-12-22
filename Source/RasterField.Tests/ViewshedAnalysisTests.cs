@@ -63,13 +63,29 @@ namespace RasterField.Tests
         }
 
         [Fact]
-        public void Cells_beyond_maxDistanceCells_are_reported_as_no_data()
+        public void Cells_beyond_maxDistance_are_reported_as_no_data()
         {
             var elevation = FlatPlane(50, 50, 0f);
-            var v = ViewshedAnalysis.Compute(elevation, 25, 25, maxDistanceCells: 5);
+            var v = ViewshedAnalysis.Compute(elevation, 25, 25, maxDistance: 5);
 
             Assert.Equal(ViewshedAnalysis.Visible, v[25, 27]); // within range
             Assert.True(v.IsNoData(v[0, 0])); // far outside range
+        }
+
+        [Fact]
+        public void Earth_curvature_hides_far_flat_ground_and_distance_is_measured_on_the_ground()
+        {
+            var flat = FlatPlane(101, 1, 0f); // 10 km in 100 m cells
+            Raster View(double max, bool curved) => ViewshedAnalysis.Compute(flat, 0, 0, observerHeight: 1.8, maxDistance: max, cellSizeX: 100, cellSizeY: 100, earthCurvature: curved);
+
+            Assert.Equal(ViewshedAnalysis.Visible, View(double.PositiveInfinity, false)[0, 100]);
+            var v = View(double.PositiveInfinity, true); // the horizon lies at sqrt(1.8 / 6.83e-8) = 5.13 km
+            Assert.Equal(ViewshedAnalysis.Visible, v[0, 50]);
+            Assert.Equal(ViewshedAnalysis.NotVisible, v[0, 53]);
+
+            v = View(1000, true);
+            Assert.False(v.IsNoData(v[0, 10]));
+            Assert.True(v.IsNoData(v[0, 11]));
         }
 
         [Fact]
@@ -126,7 +142,7 @@ namespace RasterField.Tests
         public void Maximum_integer_radius_covers_the_whole_raster_without_overflow()
         {
             var result = ViewshedAnalysis.Compute(FlatPlane(5, 5, 10), 2, 2,
-                maxDistanceCells: int.MaxValue);
+                maxDistance: int.MaxValue);
             Assert.All(result.Samples, value => Assert.Equal(ViewshedAnalysis.Visible, value));
         }
 

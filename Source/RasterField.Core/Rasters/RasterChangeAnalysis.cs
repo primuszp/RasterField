@@ -9,14 +9,18 @@ namespace RasterField.Rasters
     /// <summary>Result of checking whether two raster grids can be compared cell-for-cell.</summary>
     public sealed class RasterGridCompatibility
     {
-        private RasterGridCompatibility(bool compatible, string message)
+        private RasterGridCompatibility(bool compatible, string message, bool sameSystem = true)
         {
+            SameCoordinateSystem = sameSystem;
             IsCompatible = compatible;
             Message = message;
         }
 
         /// <summary>Gets whether both rasters use the same grid and coordinate reference system.</summary>
         public bool IsCompatible { get; }
+
+        /// <summary>Gets whether the coordinate systems agree, so that resampling can align the grids.</summary>
+        public bool SameCoordinateSystem { get; }
 
         /// <summary>Gets a user-facing explanation of the compatibility result.</summary>
         public string Message { get; }
@@ -27,11 +31,6 @@ namespace RasterField.Rasters
             if (first == null) throw new ArgumentNullException(nameof(first));
             if (second == null) throw new ArgumentNullException(nameof(second));
             if (tolerance <= 0) throw new ArgumentOutOfRangeException(nameof(tolerance));
-
-            var ai = first.Header.RasterInfo;
-            var bi = second.Header.RasterInfo;
-            if (ai.NrOfCellsPerLine != bi.NrOfCellsPerLine || ai.NrOfLines != bi.NrOfLines)
-                return No($"Grid dimensions differ ({ai.NrOfCellsPerLine}×{ai.NrOfLines} vs. {bi.NrOfCellsPerLine}×{bi.NrOfLines}).");
 
             int? aEpsg = ProjectionRegistry.GetEpsg(first.Header.CoordinateSpace.Projection, first.Header.CoordinateSpace.Datum);
             int? bEpsg = ProjectionRegistry.GetEpsg(second.Header.CoordinateSpace.Projection, second.Header.CoordinateSpace.Datum);
@@ -60,17 +59,22 @@ namespace RasterField.Rasters
                     return No("Coordinate reference system names differ or cannot be resolved safely.");
             }
 
+            var ai = first.Header.RasterInfo;
+            var bi = second.Header.RasterInfo;
+            if (ai.NrOfCellsPerLine != bi.NrOfCellsPerLine || ai.NrOfLines != bi.NrOfLines)
+                return No($"Grid dimensions differ ({ai.NrOfCellsPerLine}×{ai.NrOfLines} vs. {bi.NrOfCellsPerLine}×{bi.NrOfLines}).", true);
+
             var ag = first.GeoReference.GeoTransform;
             var bg = second.GeoReference.GeoTransform;
             if (!Near(ag.A, bg.A, tolerance) || !Near(ag.B, bg.B, tolerance) ||
                 !Near(ag.C, bg.C, tolerance) || !Near(ag.D, bg.D, tolerance) ||
                 !Near(ag.E, bg.E, tolerance) || !Near(ag.F, bg.F, tolerance))
-                return No("Grid origins, cell sizes or rotations differ; resampling is required.");
+                return No("Grid origins, cell sizes or rotations differ; resampling is required.", true);
 
             return new RasterGridCompatibility(true, "The grids are aligned and can be compared cell-for-cell.");
         }
 
-        private static RasterGridCompatibility No(string message) => new RasterGridCompatibility(false, message);
+        private static RasterGridCompatibility No(string message, bool sameSystem = false) => new RasterGridCompatibility(false, message, sameSystem);
 
         private static string Normalise(string? value) => string.IsNullOrWhiteSpace(value) ? "RAW" : value!.Trim();
 
@@ -156,10 +160,11 @@ namespace RasterField.Rasters
         /// Computes <c>second - first</c>. When <paramref name="polygon"/> is supplied, cells
         /// outside it are left no-data and do not contribute to statistics or volumes.
         /// Changes up to <paramref name="absoluteThreshold"/> are taken as survey noise and left out of the volumes.
+        /// <paramref name="cellArea"/> replaces the grid's own cell area, for coordinates in degrees.
         /// Cut and fill are returned as positive magnitudes; net volume is fill minus cut.
         /// </summary>
         public static RasterChangeResult Compute(Raster first, Raster second, RasterGeoReference geoReference,
-            double absoluteThreshold = 0, IReadOnlyList<(double X, double Y)>? polygon = null,
+            double absoluteThreshold = 0, IReadOnlyList<(double X, double Y)>? polygon = null, double? cellArea = null,
             CancellationToken cancellationToken = default)
         {
             if (first == null) throw new ArgumentNullException(nameof(first));
@@ -182,7 +187,7 @@ namespace RasterField.Rasters
                 : new PolygonCellRegion(geoReference, polygon, first.Width, first.Height);
 
             var transform = geoReference.GeoTransform;
-            double cellArea = Math.Abs(transform.B * transform.F - transform.C * transform.E);
+            double area = cellArea ?? Math.Abs(transform.B * transform.F - transform.C * transform.E);
             var total = new Accumulator();
             object gate = new object();
 
@@ -192,12 +197,12 @@ namespace RasterField.Rasters
                 {
                     if (region == null)
                     {
-                        ProcessRange(row, 0, width - 1, first, second, difference, absoluteThreshold, cellArea, local);
+                        ProcessRange(row, 0, width - 1, first, second, difference, absoluteThreshold, area, local);
                         return local;
                     }
 
                     foreach (var span in region.RowSpans(row))
-                        ProcessRange(row, span.From, span.To, first, second, difference, absoluteThreshold, cellArea, local);
+                        ProcessRange(row, span.From, span.To, first, second, difference, absoluteThreshold, area, local);
                     return local;
                 },
                 local =>
@@ -205,7 +210,7 @@ namespace RasterField.Rasters
                     lock (gate) total.Merge(local);
                 });
 
-            return new RasterChangeResult(difference, total.Statistics, total.NoData, total.ThresholdCount, cellArea, total.CutVolume, total.FillVolume);
+            return new RasterChangeResult(difference, total.Statistics, total.NoData, total.ThresholdCount, area, total.CutVolume, total.FillVolume);
         }
 
         /// <summary>
@@ -216,7 +221,7 @@ namespace RasterField.Rasters
         public static RasterChangeSummary ComputeSummary(
             IRasterSource first, IRasterSource second, RasterGeoReference geoReference,
             double absoluteThreshold = 0, IReadOnlyList<(double X, double Y)>? polygon = null,
-            int firstBand = 0, int secondBand = 0, int tileSize = 256,
+            int firstBand = 0, int secondBand = 0, int tileSize = 256, double? cellArea = null,
             CancellationToken cancellationToken = default)
         {
             if (first == null) throw new ArgumentNullException(nameof(first));
@@ -236,7 +241,7 @@ namespace RasterField.Rasters
                 : new PolygonCellRegion(geoReference, polygon, first.Width, first.Height);
 
             var transform = geoReference.GeoTransform;
-            double cellArea = Math.Abs(transform.B * transform.F - transform.C * transform.E);
+            double area = cellArea ?? Math.Abs(transform.B * transform.F - transform.C * transform.E);
             var total = new Accumulator();
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -256,7 +261,7 @@ namespace RasterField.Rasters
                     Raster b = second.ReadWindow(0, originY, first.Width, height, band: secondBand);
                     for (int row = 0; row < height; row++)
                         ProcessRange(row, 0, first.Width - 1, a, b, null,
-                            absoluteThreshold, cellArea, total);
+                            absoluteThreshold, area, total);
                 }
             }
             else
@@ -266,11 +271,11 @@ namespace RasterField.Rasters
                     Raster a = first.ReadWindow(x, y, width, height, band: firstBand);
                     Raster b = second.ReadWindow(x, y, width, height, band: secondBand);
                     foreach (var span in spans)
-                        ProcessRange(span.Row, span.From, span.To, a, b, null, absoluteThreshold, cellArea, total);
+                        ProcessRange(span.Row, span.From, span.To, a, b, null, absoluteThreshold, area, total);
                 });
             }
 
-            return new RasterChangeSummary(total.Statistics, total.NoData, total.ThresholdCount, cellArea, total.CutVolume,
+            return new RasterChangeSummary(total.Statistics, total.NoData, total.ThresholdCount, area, total.CutVolume,
                 total.FillVolume);
         }
 

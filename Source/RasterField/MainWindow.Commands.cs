@@ -190,7 +190,7 @@ namespace RasterField
                 new Cmd("_Terrain").Add(
                     new Cmd("_Slope", () => _ = ComputeSlopeAsync()),
                     new Cmd("_Aspect", () => _ = ComputeTerrainAsync("aspect", T("Aspect"))),
-                    new Cmd("_Hillshade", () => _ = ComputeTerrainAsync("hillshade", T("Hillshade"))),
+                    new Cmd("_Hillshade", () => _ = ComputeHillshadeAsync()),
                     new Cmd("S_wiss-style relief", () => _ = ComputeTerrainAsync("swissrelief", T("Swiss-style relief"), T("Rendering Swiss-style relief…"))),
                     new Cmd("_Curvature…", () => _ = ComputeCurvatureAsync()),
                     null,

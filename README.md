@@ -92,7 +92,7 @@ Robustness: LF/CRLF, UTF‑8 BOM, missing optional blocks, `NrOfBands` absent �
 | `RasterProfiler` | Samples a raster along an arbitrary line — `Sample`/`SampleWorld` return evenly-spaced `ProfileSample`s (distance, location, value) via `BilinearSample`, which follows the same corner-addressed convention as `RasterGeoReference` (a cell's value sits at its centre) and excludes no-data corners from the weighted average rather than poisoning the whole sample. `SamplePolylineWorld(IRasterSource, …)` profiles huge streamed rasters through a bounded 256×256 tile cache instead of loading the band. The basis of the app's Profile tool. |
 | `TerrainAnalysis` | `Slope`, `Aspect`, `Hillshade` from an elevation raster, using Horn's (1981) 3×3 gradient method and the standard Lambertian reflectance model — the same defaults as `gdaldem`/Esri's Slope, Aspect and Hillshade tools. `Curvature` (Zevenbergen & Thorne, 1987): `General` (convex/concave overall shape), `Profile` (along the slope — governs flow acceleration) and `Plan` (across the slope — governs flow convergence); the direction-dependent Profile/Plan fall back, on a perfectly flat gradient, to the exact directional average `-(D+E)` (half of General). A 3×3 window touching no-data propagates no-data to that output cell; past the edge the surface continues in a straight line, so a plane keeps its slope there. |
 | `HydrologyAnalysis` | `FillDepressions` — priority flood (Barnes et al., 2014): raises pits to their spill level and gives flats a minimal fall, so every cell drains to the edge or a gap. `FlowDirection` — classic single-flow-direction "D8" model, Esri's power-of-two encoding (0 = sink). `FlowAccumulation` — the upstream contributing-cell count for every cell, computed in one topological (Kahn's-algorithm) pass over the flow-direction DAG (guaranteed acyclic, since D8 only ever flows to a strictly lower cell). |
-| `ViewshedAnalysis` | Line-of-sight visibility from an observer point ("R2" viewshed — straight-line-of-sight against the terrain profile, no earth-curvature correction): 1/0/no-data per cell, with observer/target height offsets and an optional distance cap. |
+| `ViewshedAnalysis` | Line-of-sight visibility from an observer point ("R2" viewshed — straight-line-of-sight against the terrain profile, optionally with earth curvature and refraction): 1/0/no-data per cell, with observer/target height offsets and an optional distance cap. |
 | `ReliefShader` (`RasterField.Rendering`) | Shading beyond palette colourisation: `MultidirectionalHillshade` averages several `TerrainAnalysis.Hillshade` azimuths (avoiding one light's harsh cast shadows — in the spirit of Mark, 1992); `RenderSwissStyle` adds an aerial-perspective tint (paler/cooler at higher elevation) for an Imhof/Swisstopo-esque analytical relief image, rendered directly as a `RasterImage`, not through a value-mapped palette. `RasterImage.ToRgbBands()` splits any rendered colour image (a relief, a PNG-style composite, …) back into three single-band rasters, so it can be saved as a genuine 3-band true-colour `.ers` dataset instead of only a flat image file. |
 | `RgbCompositeRenderer` (`RasterField.Rendering`) | The inverse direction: renders three bands directly as an RGB `RasterImage` — no palette. Auto-stretches each band independently (its own 2nd–98th percentile, falling back to plain min/max then a unit range) unless told the data is already display-ready 0-255. A cell only renders transparent when *every* band is no-data there, so a pixel that's merely pure black in one channel isn't mistaken for missing data. |
 | `RasterAlgebra` | A small band-math expression language — `Evaluate("(b1 - b2) / (b1 + b2)", bands)` for an NDVI-style index. Arithmetic, comparisons (`== != < <= > >=`), `abs sqrt exp log log10 min max pow iif(cond,a,b)`, constants `pi`/`e`. A cell is no-data in the output whenever any band *referenced by the expression* is no-data there — an unused band's gaps never leak into the result. |
@@ -375,13 +375,13 @@ made.Save("new.ers");
 * **Analysis ▸ Terrain / Hydrology** — **Slope**, **Aspect**, **Hillshade**, **Curvature** (General/Profile/Plan)
   from the loaded band, each added as a new derived layer (in memory until saved); **Flow
   direction** and **Flow accumulation** (D8 hydrology; these and the stream network first fill
-  depressions, natural closed basins included); **Viewshed** (pick an observer cell,
-  eye/target height and an optional distance cap in a dialog, parallelised across CPU cores and
+  depressions, natural closed basins included); **Viewshed** (click the observer's position,
+  then set eye/target height and an optional distance in metres; earth curvature is included, parallelised across CPU cores and
   cancellable while it runs); and **Swiss-style relief** — a
   multi-directional-hillshade-plus-aerial-perspective colour image, added (like the others) as a
   derived 3-band true-colour layer with a recipe (`RasterImage.ToRgbBands()`), saved with the
   layer card's ⤓. Each product gets a display that fits what it measures, not the selected
-  elevation palette: hillshade grey 0–255, slope (in degrees or percent) Viridis from 0 to the 99th percentile, aspect
+  elevation palette: hillshade (sun direction and height are asked) grey 0–255, slope (in degrees or percent) Viridis from 0 to the 99th percentile, aspect
   the cyclic hue wheel over 0–360°, curvature blue-white-red symmetric around 0, flow
   accumulation a blue ramp with low gamma; the unit (°, 0–255, cells) shows on the legend. If
   the active layer is itself a terrain product (e.g. the hillshade just made), the tools run on
@@ -405,13 +405,13 @@ made.Save("new.ers");
   keeps the source's palette and unit, the relief/edge filters are shown in grey (symmetric
   around 0, Sobel from 0).
 * **Band math** (*Raster ▸ Band math…*) — type an expression over the current
-  dataset's bands (`b1`, `b2`, …) — e.g. an NDVI-style `(b1 - b2) / (b1 + b2)` —
+  dataset's bands (`b1`, `b2`, …) and, if chosen, a second layer's (`c1`, `c2`, …, resampled to the first grid) — e.g. an NDVI-style `(b1 - b2) / (b1 + b2)` —
   and get the result as a new derived layer.
 * **Mosaic rasters** (*Raster ▸ Mosaic rasters…*) — pick two or more `.ers` or GeoTIFF files,
   an output cell size and an overlap rule (first/last/average); the merged result
   becomes a new derived layer. Loading and row-parallel merging can both be cancelled.
-* **Change analysis** (*Analysis ▸ Compare / ΔZ & volume…*) — validates exact grid/CRS
-  compatibility, creates a blue-white-red `second − first` layer, and reports min/max/mean/σ,
+* **Change analysis** (*Analysis ▸ Compare / ΔZ & volume…*) — checks that the coordinate
+  systems agree, resamples a different grid to the first one (bilinear), creates a blue-white-red `second − first` layer, and reports min/max/mean/σ,
   threshold-exceedance area and cut/fill/net volumes for the full raster or the finished map zone.
   If either input is a huge streamed layer, statistics and volumes are computed tile by tile with
   bounded memory; in that mode no multi-gigabyte in-memory ΔZ layer is created. Long comparisons

@@ -15,6 +15,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using RasterField.Gdal;
+using RasterField.Interpolation;
 using RasterField.Rasters;
 using RasterField.Rendering;
 using RasterField.Vectors;
@@ -187,11 +188,16 @@ namespace RasterField
                 run.Content = streaming ? T("Compare → statistics") : T("Compare → new ΔZ layer");
                 streamingHint.IsVisible = streaming;
             }
+            // Shading, slope or filtered copies are no baseline: offer an original layer, or let the user choose.
+            var newer = _view.ActiveLayer;
+            while (newer?.Recipe?.Source is RasterLayer parent && layers.Contains(parent)) newer = parent;
+            if (newer != null && layers.Contains(newer)) pair.Second.SelectedIndex = layers.IndexOf(newer);
+            pair.First.SelectedIndex = layers.FindIndex(l => l.Recipe == null && !ReferenceEquals(l, newer) && l.BandCount == newer?.BandCount);
             pair.First.SelectionChanged += (_, _) => UpdateComparisonMode();
             pair.Second.SelectionChanged += (_, _) => UpdateComparisonMode();
             UpdateComparisonMode();
             var body = Dialogs.Stack(
-                Dialogs.Hint(T("ΔZ is calculated as second raster minus first raster. The grids must match exactly.")),
+                Dialogs.Hint(T("ΔZ = second − first. A different grid is resampled to the first one.")),
                 Dialogs.Captioned(T("First (baseline)"), pair.First),
                 Dialogs.Captioned(T("Second (newer)"), pair.Second),
                 pair.Warning,
@@ -205,23 +211,31 @@ namespace RasterField
             RasterLayer first = layers[choice.Value.First];
             RasterLayer second = layers[choice.Value.Second];
             RasterGridCompatibility compatibility = RasterGridCompatibility.Check(first.Document, second.Document);
-            if (!compatibility.IsCompatible)
+            bool streamed = first.Raster == null || second.Raster == null;
+            if (!compatibility.SameCoordinateSystem || (streamed && !compatibility.IsCompatible))
             {
-                await MessageAsync(T("Rasters are not aligned"), compatibility.Message);
+                await MessageAsync(T("Rasters are not aligned"), compatibility.SameCoordinateSystem
+                    ? T("Large streamed layers can only be compared on the same grid. Clip a smaller region first.")
+                    : T("The two layers use different coordinate systems."));
                 return;
             }
+            bool degrees = first.Document.Header.CoordinateSpace.IsGeographic;
+            var (groundX, groundY) = first.Document.GroundCellSize;
+            double? cellArea = degrees ? groundX * groundY : null;
 
             IReadOnlyList<(double X, double Y)>? polygon = choice.Value.Zone
                 ? _view.CurrentPath.ToList()
                 : null;
             await RunBusyAsync(T("Computing ΔZ and volumes…"), T("Raster comparison failed"), T("Raster comparison cancelled."), token => Task.Run(
                 () => first.Raster != null && second.Raster != null
-                    ? RasterChangeAnalysis.Compute(first.Raster, second.Raster, first.Document.GeoReference, choice.Value.Threshold, polygon, token)
-                    : ComputeStreamingChangeSummary(first, second, choice.Value.Threshold, polygon, token), token), async result =>
+                    ? RasterChangeAnalysis.Compute(first.Raster, AlignTo(first.Document, second.Document, second.Raster, token),
+                        first.Document.GeoReference, choice.Value.Threshold, polygon, cellArea, token)
+                    : ComputeStreamingChangeSummary(first, second, choice.Value.Threshold, polygon, cellArea, token), token), async result =>
             {
                 var materialized = result as RasterChangeResult;
-                string unit = L.UnitName(first.Document.Header.CoordinateSpace.EffectiveUnits);
-                string scope = polygon == null ? T("Entire aligned grid") : T("Finished map zone");
+                string unit = degrees ? "m" : L.UnitName(first.Document.Header.CoordinateSpace.EffectiveUnits);
+                string scope = (polygon == null ? T("Entire aligned grid") : T("Finished map zone"))
+                    + (compatibility.IsCompatible ? "" : " · " + T("second layer resampled"));
                 if (materialized != null)
                 {
                     string layerName = $"{second.Name} − {first.Name} (ΔZ)";
@@ -244,9 +258,19 @@ namespace RasterField
             });
         }
 
+        /// <summary>The band on the target's grid: itself when the grids match, otherwise sampled bilinearly at the target's cell centres.</summary>
+        // shortcut: a source much finer than the target is sampled, not averaged; average it first when its noise matters.
+        internal static Raster AlignTo(ErsDocument target, ErsDocument source, Raster band, CancellationToken token)
+        {
+            var check = RasterGridCompatibility.Check(target, source);
+            if (check.IsCompatible) return band;
+            if (!check.SameCoordinateSystem) throw new InvalidOperationException(T("The two layers use different coordinate systems."));
+            return RasterResampler.Resample(new WorldSurfaceSampler(SurfaceSampler.Bilinear(band), source.GeoReference), target.GeoReference, cancellationToken: token).Raster;
+        }
+
         private static RasterChangeSummary ComputeStreamingChangeSummary(
             RasterLayer first, RasterLayer second, double threshold,
-            IReadOnlyList<(double X, double Y)>? polygon,
+            IReadOnlyList<(double X, double Y)>? polygon, double? cellArea,
             CancellationToken cancellationToken)
         {
             IRasterSource? ownedFirst = null, ownedSecond = null;
@@ -270,7 +294,7 @@ namespace RasterField
 
                 return RasterChangeAnalysis.ComputeSummary(firstSource, secondSource,
                     first.Document.GeoReference, threshold, polygon, first.ActiveBand, second.ActiveBand,
-                    cancellationToken: cancellationToken);
+                    cellArea: cellArea, cancellationToken: cancellationToken);
             }
             finally
             {
@@ -555,6 +579,7 @@ namespace RasterField
 
         private void SetIdentifyToolActive(bool active)
         {
+            _viewshedLayer = null;
             if (active) { SetClipToolActive(false); SetPathTool(PathTool.None); _analysisTabs.SelectedIndex = 0; }
             _view.IdentifyMode = active;
             Flash(active ? T("Identify: click the map to list every visible layer's value there (Esc to stop).") : _layerInfo);
@@ -563,6 +588,12 @@ namespace RasterField
 
         private async void OnIdentifyRequested(object? sender, RasterReadoutEventArgs e)
         {
+            if (_viewshedLayer is { } terrain)
+            {
+                SetIdentifyToolActive(false);
+                await ComputeViewshedAsync(terrain, e.WorldX, e.WorldY);
+                return;
+            }
             var sb = new StringBuilder();
             sb.AppendLine(L.F("E {0:0.###}   N {1:0.###}", e.WorldX, e.WorldY));
             sb.AppendLine();
@@ -582,7 +613,6 @@ namespace RasterField
             _identifyText.Text = sb.ToString().TrimEnd();
             _analysisTabs.SelectedIndex = 0;
             if (!_leftDockVisible) { _leftDockVisible = true; ApplyDockVisibility(); }
-            await Task.CompletedTask;
         }
 
         private static string DescribeRasterAt(RasterLayer layer, double wx, double wy)
@@ -753,7 +783,7 @@ namespace RasterField
                 Warning.Foreground = AppTheme.Danger;
                 void Validate()
                 {
-                    bool same = First.SelectedIndex == Second.SelectedIndex;
+                    bool same = First.SelectedIndex < 0 || First.SelectedIndex == Second.SelectedIndex;
                     Warning.IsVisible = same;
                     primary.IsEnabled = !same;
                 }

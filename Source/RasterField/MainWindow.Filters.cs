@@ -129,15 +129,15 @@ namespace RasterField
 
         private static string FilterKindHelp(FilterKind kind) => kind switch
         {
-            FilterKind.Emboss => T("Directional difference towards the light: slopes facing the light turn bright, the others dark — a quick relief effect on any raster (DEM, orthophoto, single band). Result: rise per cell."),
-            FilterKind.DigiTerraGaussian => T("The 5×5 Gauss matrix from the DigiTerra Map reference manual: integer weights, divisor 121, offset 0. Preserves the source values and palette."),
-            FilterKind.Gaussian => T("Weighted average of the neighbourhood (σ = radius / 3): removes noise, keeps the values and unit. Gaps are left out, not smeared."),
-            FilterKind.Mean => T("Plain average of the window: every neighbour has equal weight; preserves constant values."),
-            FilterKind.Sharpen => T("Adds the difference from the local mean back to each cell: crisper edges, more noise."),
-            FilterKind.Sobel => T("Gradient strength (rise per cell) from the Sobel operator: bright on edges, banks and break lines, 0 on horizontal ground, non-zero on an even slope."),
-            FilterKind.Laplace => T("Second derivative: positive on convex spots (ridges, bank tops), negative in concave ones (ditches, pits), 0 on planes."),
-            FilterKind.LocalRelief => T("The surface minus its smoothed trend over the radius: removes the regional slope and keeps smaller features (ditches, banks, field boundaries, old channels). The most telling view of flat LiDAR terrain."),
-            _ => T("Type a matrix with odd row and column counts: one row per line (or separated by ;), values by spaces; decimal comma allowed. Output = Σ weight·value / divisor + offset."),
+            FilterKind.Emboss => T("Slopes facing the light turn bright, the others dark."),
+            FilterKind.DigiTerraGaussian => T("The 5×5 Gauss matrix of DigiTerra Map (divisor 121)."),
+            FilterKind.Gaussian => T("Removes noise with a weighted average; values and unit stay."),
+            FilterKind.Mean => T("Plain average of the window."),
+            FilterKind.Sharpen => T("Crisper edges, but more noise."),
+            FilterKind.Sobel => T("Bright on edges, banks and break lines."),
+            FilterKind.Laplace => T("Positive on ridges, negative in ditches, 0 on planes."),
+            FilterKind.LocalRelief => T("Removes the general slope; ditches, banks and old channels stand out."),
+            _ => T("One row per line, odd number of rows and columns. Result = Σ weight·value / divisor + offset."),
         };
 
         private async Task FilterAsync()
@@ -182,7 +182,7 @@ namespace RasterField
             };
             var divisorBox = new NumericUpDown { Value = (decimal)seed.Divisor, Increment = 1, FormatString = "0.####", Width = 130 };
             var offsetBox = new NumericUpDown { Value = (decimal)seed.Offset, Increment = 1, FormatString = "0.####", Width = 130 };
-            var strictBox = new CheckBox { Content = T("No-data wherever the window touches a gap (otherwise the centre value fills it)"), IsChecked = seed.Strict };
+            var strictBox = new CheckBox { Content = T("Leave cells next to a gap empty"), IsChecked = seed.Strict };
             var errorText = new TextBlock { Foreground = AppTheme.Danger, FontSize = AppTheme.FontCaption, TextWrapping = TextWrapping.Wrap };
             var okBtn = Dialogs.Primary(initial == null ? T("Apply → new layer") : T("Recompute"));
 

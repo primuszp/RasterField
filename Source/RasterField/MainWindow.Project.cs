@@ -178,7 +178,7 @@ namespace RasterField
                     {
                         "slope" => TerrainAnalysis.Slope(raster, cellX, cellY, slopeUnits),
                         "aspect" => TerrainAnalysis.Aspect(raster, cellX, cellY),
-                        "hillshade" => TerrainAnalysis.Hillshade(raster, cellX, cellY),
+                        "hillshade" => TerrainAnalysis.Hillshade(raster, cellX, cellY, recipe.Get("azimuth", 315.0), recipe.Get("altitude", 45.0)),
                         "curvature" => TerrainAnalysis.Curvature(raster, cellX, cellY, type),
                         "flowdir" => Flow(),
                         _ => HydrologyAnalysis.FlowAccumulation(Flow()),
@@ -227,8 +227,17 @@ namespace RasterField
                     if (doc.Bands.Count == 0) throw new InvalidOperationException(L.F("“{0}” is a streaming (large) dataset — clip a smaller region first.", src.Name));
                     var bands = new Dictionary<string, Raster>();
                     for (int i = 0; i < doc.Bands.Count; i++) bands[$"b{i + 1}"] = doc.Bands[i];
-                    Raster result = await Task.Run(() => RasterAlgebra.Evaluate(expr, bands), cancellationToken);
-                    return new RecipeResult(BuildDerivedDocument(result, doc), null, null, null, $"{src.Name} · {expr}", L.F("Band math “{0}” on {1}", expr, src.Name), default);
+                    var second = recipe.Second;
+                    if (second != null && !_view.Layers.Contains(second)) throw new InvalidOperationException(L.F("The source layer “{0}” is no longer loaded.", second.Name));
+                    if (second?.Raster == null && second != null) throw new InvalidOperationException(L.F("“{0}” is a streaming (large) dataset — clip a smaller region first.", second.Name));
+                    Raster result = await Task.Run(() =>
+                    {
+                        if (second != null)
+                            for (int i = 0; i < second.Document.Bands.Count; i++) bands[$"c{i + 1}"] = AlignTo(doc, second.Document, second.Document.Bands[i], cancellationToken);
+                        return RasterAlgebra.Evaluate(expr, bands);
+                    }, cancellationToken);
+                    string on = second == null ? src.Name : $"{src.Name}, {second.Name}";
+                    return new RecipeResult(BuildDerivedDocument(result, doc), null, null, null, $"{src.Name} · {expr}", L.F("Band math “{0}” on {1}", expr, on), default);
                 }
             }
             throw new InvalidOperationException(L.F("Unknown operation “{0}”.", op));
@@ -332,13 +341,13 @@ namespace RasterField
                 "contours" => await AskContourRecipeAsync(src, recipe),
                 "streams" => await AskStreamRecipeAsync(src, recipe),
                 "slope" => await AskSlopeRecipeAsync(src, recipe),
+                "hillshade" => await AskHillshadeRecipeAsync(src, recipe),
                 "zone" => await AskZoneRecipeAsync(recipe),
                 "road-curve" => await AskRoadCurveRecipeAsync(recipe),
                 "filter" => await ShowFilterDialogAsync(src, recipe),
                 "curvature" => await ShowCurvatureDialogAsync() is CurvatureType t
                     ? new LayerRecipe("curvature", src, new Dictionary<string, string> { ["type"] = t.ToString() }) : null,
-                "bandmath" => await ShowBandMathDialogAsync(Enumerable.Range(1, Math.Max(1, src.Document.Bands.Count)).Select(i => $"b{i}").ToList(), recipe.Get("expr", "")) is string e && e.Length > 0
-                    ? new LayerRecipe("bandmath", src, new Dictionary<string, string> { ["expr"] = e }) : null,
+                "bandmath" => await AskBandMathRecipeAsync(src, recipe),
                 _ => recipe, // no parameters: recompute from the (possibly changed) source
             };
             if (updated == null) return;
@@ -553,7 +562,13 @@ namespace RasterField
                                 problems.Add(L.F("{0}: its source layer is missing, cannot recompute", pl.Name));
                                 continue;
                             }
-                            var recipe = new LayerRecipe(pl.Recipe.Operation, source, pl.Recipe.Parameters);
+                            object? second = null;
+                            if (pl.Recipe.SecondLayerId != null && !byId.TryGetValue(pl.Recipe.SecondLayerId, out second))
+                            {
+                                problems.Add(L.F("{0}: its source layer is missing, cannot recompute", pl.Name));
+                                continue;
+                            }
+                            var recipe = new LayerRecipe(pl.Recipe.Operation, source, pl.Recipe.Parameters, second as RasterLayer);
                             layer = AddRecipeResult(recipe, await ComputeRecipeAsync(recipe));
                         }
                         if (layer == null) continue;
@@ -718,8 +733,8 @@ namespace RasterField
         }
 
         private static ProjectRecipe? ToProjectRecipe(LayerRecipe? recipe, Dictionary<object, string> ids) =>
-            recipe != null && ids.TryGetValue(recipe.Source, out var sourceId)
-                ? new ProjectRecipe { Operation = recipe.Operation, SourceLayerId = sourceId, Parameters = new Dictionary<string, string>(recipe.Parameters) }
+            recipe != null && ids.TryGetValue(recipe.Source, out var sourceId) && (recipe.Second == null || ids.ContainsKey(recipe.Second))
+                ? new ProjectRecipe { Operation = recipe.Operation, SourceLayerId = sourceId, SecondLayerId = recipe.Second == null ? null : ids[recipe.Second], Parameters = new Dictionary<string, string>(recipe.Parameters) }
                 : null;
 
         // ---- bookmarks / go to ------------------------------------------------------------------

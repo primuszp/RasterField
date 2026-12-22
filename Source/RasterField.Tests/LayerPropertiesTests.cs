@@ -289,4 +289,53 @@ public sealed class LayerPropertiesTests
         Assert.Equal(new float[] { 5, 5, 5 }, filled.Raster!.Samples);
         Assert.True(float.IsNaN(source.Document.Bands[1].Samples[1]));
     }, CancellationToken.None);
+
+    [Fact]
+    public Task Two_layer_band_math_aligns_the_grids_and_survives_the_project() => _session.Dispatch(async () =>
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"rf-two-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        string settingsPath = AppSettings.SettingsPath();
+        byte[]? previousSettings = File.Exists(settingsPath) ? File.ReadAllBytes(settingsPath) : null;
+        try
+        {
+            using var window = new MainWindow();
+            var view = Field<RasterView>(window, "_view");
+            // The same plane z = 2x + y on a 1 m and on a shifted 2 m grid.
+            RasterLayer Plane(string name, int n, double x0, double top, double cell)
+            {
+                var raster = new Raster(n, n);
+                for (int r = 0; r < n; r++)
+                    for (int c = 0; c < n; c++) raster[r, c] = (float)(2 * (x0 + (c + 0.5) * cell) + top - (r + 0.5) * cell);
+                var document = ErsDocument.Create(raster, x0, top, cell, cell);
+                document.Save(Path.Combine(directory, name + ".ers"));
+                return view.AddLayer(document, name);
+            }
+            var fine = Plane("fine", 10, 10, 20, 1);
+            var coarse = Plane("coarse", 12, 3.5, 27.5, 2);
+            var recipe = new LayerRecipe("bandmath", fine, new Dictionary<string, string> { ["expr"] = "c1 - b1" }, coarse);
+            var layer = Assert.IsType<RasterLayer>(await (Task<object?>)typeof(MainWindow).GetMethod("CreateDerivedAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(window, new object[] { recipe, "test" })!);
+            Assert.All(layer.Raster!.Samples, v => Assert.Equal(0f, v, 4));
+
+            var project = new ProjectDocument();
+            project.Layers.Add(new ProjectLayer { Id = "f", Name = "fine", Path = Path.Combine(directory, "fine.ers") });
+            project.Layers.Add(new ProjectLayer { Id = "c", Name = "coarse", Path = Path.Combine(directory, "coarse.ers") });
+            var stored = (ProjectRecipe)typeof(MainWindow).GetMethod("ToProjectRecipe", BindingFlags.Static | BindingFlags.NonPublic)!
+                .Invoke(null, new object[] { layer.Recipe!, new Dictionary<object, string> { [fine] = "f", [coarse] = "c" } })!;
+            project.Layers.Add(new ProjectLayer { Id = "d", Name = "difference", Recipe = stored });
+            string path = Path.Combine(directory, "two.rfproj");
+            project.Save(path);
+            await window.LoadProjectAsync(path);
+            Assert.Equal(3, view.Layers.Count);
+            Assert.Same(view.Layers[1], view.Layers[2].Recipe!.Second);
+            Assert.All(view.Layers[2].Raster!.Samples, v => Assert.Equal(0f, v, 4));
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+            if (previousSettings != null) File.WriteAllBytes(settingsPath, previousSettings);
+            else File.Delete(settingsPath);
+        }
+    }, CancellationToken.None);
 }

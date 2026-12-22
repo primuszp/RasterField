@@ -1087,7 +1087,7 @@ namespace RasterField
 
             var body = Dialogs.Stack(
                 Dialogs.Paragraph(L.F("{0:N0} gap cell(s) found within the data's footprint.", gapCount)),
-                Dialogs.Hint(T("Only gaps inside the convex hull of the valid data are ever touched — the no-data margin outside the data's actual footprint (a rotated scene's background corners, a mosaic's missing corner, …) is left exactly as it is. Every in-hull gap is guaranteed to be filled. IDW searches outward along several directions for the nearest valid pixels and takes their inverse-distance-weighted average (the method behind GDAL's FillNodata); Nearest just copies the closest valid cell.")),
+                Dialogs.Hint(T("Only gaps inside the data are filled; the outer margin stays empty.")),
                 methodBox,
                 Dialogs.Captioned(T("Max search distance (cells, IDW only)"), distBox),
                 Dialogs.Captioned(T("Smoothing passes (IDW only)"), smoothBox));
@@ -1248,6 +1248,28 @@ namespace RasterField
                 null, width: 320);
         }
 
+        private async Task ComputeHillshadeAsync()
+        {
+            UseElevationSourceForTerrain();
+            if (await TryGetLoadedRasterAsync(T("Hillshade")) == null) return;
+            if (await AskHillshadeRecipeAsync(_view.ActiveLayer!, null) is { } recipe)
+                await CreateDerivedAsync(recipe, L.F("Computing {0}…", T("Hillshade")));
+        }
+
+        private async Task<LayerRecipe?> AskHillshadeRecipeAsync(RasterLayer src, LayerRecipe? initial)
+        {
+            NumericUpDown Box(decimal max, double value) =>
+                new NumericUpDown { Minimum = 0, Maximum = max, Value = (decimal)value, Increment = 5, FormatString = "0.#", Width = 140 };
+            var azimuth = Box(360, initial?.Get("azimuth", 315.0) ?? 315);
+            var altitude = Box(90, initial?.Get("altitude", 45.0) ?? 45);
+            var body = Dialogs.Row(Dialogs.Captioned(T("Sun direction (°, 0 = north)"), azimuth), Dialogs.Captioned(T("Sun height (°)"), altitude));
+            return await Dialogs.ShowAsync<LayerRecipe?>(this, T("Hillshade"), body, Dialogs.Primary(T("Compute")),
+                () => new LayerRecipe("hillshade", src, new Dictionary<string, string>
+                {
+                    ["azimuth"] = LayerRecipe.Num((double)(azimuth.Value ?? 315)), ["altitude"] = LayerRecipe.Num((double)(altitude.Value ?? 45)),
+                }), null, width: 380);
+        }
+
         // ---- curvature -------------------------------------------------------------
 
         private async Task ComputeCurvatureAsync()
@@ -1284,40 +1306,43 @@ namespace RasterField
             UseElevationSourceForTerrain();
             var loaded = await TryGetLoadedRasterAsync(T("Viewshed"));
             if (loaded == null) return;
-            var (raster, _, _) = loaded.Value;
-
-            var options = await ShowViewshedDialogAsync(raster.Width, raster.Height);
-            if (options == null) return;
-
-            var o = options.Value;
-            await RunBusyAsync(T("Computing viewshed…"), T("Viewshed failed"), T("Viewshed cancelled."),
-                token => ViewshedAnalysis.Compute(raster, o.ObserverCol, o.ObserverRow, o.ObserverHeight, o.TargetHeight, o.MaxDistanceCells, token),
-                result => AddComputedLayer(BuildDerivedDocument(result), "_viewshed", "Viewshed"));
+            SetIdentifyToolActive(true);
+            _viewshedLayer = _view.ActiveLayer;
+            Flash(T("Click the observer's position on the map (Esc to stop)."));
         }
 
-        private async Task<(int ObserverCol, int ObserverRow, double ObserverHeight, double TargetHeight, int? MaxDistanceCells)?> ShowViewshedDialogAsync(int width, int height)
-        {
-            NumericUpDown Box(decimal min, decimal max, decimal value, decimal step, string format) =>
-                new NumericUpDown { Minimum = min, Maximum = max, Value = value, Increment = step, FormatString = format, Width = 140, HorizontalAlignment = HorizontalAlignment.Left };
-            var colBox = Box(0, width - 1, width / 2, 1, "0");
-            var rowBox = Box(0, height - 1, height / 2, 1, "0");
-            var observerHeightBox = Box(0, 10000, 1.8M, 0.5M, "0.#");
-            var targetHeightBox = Box(0, 10000, 0, 0.5M, "0.#");
-            var maxDistBox = Box(0, int.MaxValue, 0, 50, "0");
+        /// <summary>The terrain waiting for a click on the observer's position.</summary>
+        private RasterLayer? _viewshedLayer;
 
+        private async Task ComputeViewshedAsync(RasterLayer layer, double x, double y)
+        {
+            if (!_view.Layers.Contains(layer) || layer.Raster is not { } raster) return;
+            _view.SetActiveLayer(layer);
+            var geo = layer.Document.GeoReference;
+            var bounds = geo.WorldBounds();
+            string unit = L.UnitName(layer.Document.Header.CoordinateSpace.EffectiveUnits);
+            bool feet = unit is "ft" or "US ft";
+            NumericUpDown Box(double min, double max, double value, decimal step, string format) =>
+                new NumericUpDown { Minimum = (decimal)min, Maximum = (decimal)max, Value = (decimal)Math.Clamp(value, min, max), Increment = step, FormatString = format, Width = 160, HorizontalAlignment = HorizontalAlignment.Left };
+            string coordinates = layer.Document.Header.CoordinateSpace.IsGeographic ? "0.######" : "0.##";
+            var xBox = Box(bounds.MinX, bounds.MaxX, x, 1, coordinates);
+            var yBox = Box(bounds.MinY, bounds.MaxY, y, 1, coordinates);
+            var observerBox = Box(0, 10000, 1.8, 0.5M, "0.##");
+            var targetBox = Box(0, 10000, 0, 0.5M, "0.##");
+            var distanceBox = Box(0, 1e7, 0, 100, "0");
             var body = Dialogs.Stack(
-                Dialogs.Paragraph(T("Observer location (raster cell — column/row, 0-based):")),
-                Dialogs.Row(Dialogs.Captioned(T("Column"), colBox), Dialogs.Captioned(T("Row"), rowBox)),
-                Dialogs.Row(Dialogs.Captioned(T("Observer eye height above ground"), observerHeightBox), Dialogs.Captioned(T("Target height above ground"), targetHeightBox)),
-                Dialogs.Captioned(T("Max distance in cells (0 = unlimited)"), maxDistBox));
-            return await Dialogs.ShowAsync<(int, int, double, double, int?)?>(this, T("Viewshed"), body, Dialogs.Primary(T("Compute")),
-                () =>
-                {
-                    int maxDist = (int)(maxDistBox.Value ?? 0);
-                    return ((int)(colBox.Value ?? 0), (int)(rowBox.Value ?? 0), (double)(observerHeightBox.Value ?? 1.8M),
-                        (double)(targetHeightBox.Value ?? 0M), maxDist > 0 ? maxDist : (int?)null);
-                },
-                null, width: 440);
+                Dialogs.Row(Dialogs.Captioned(T("Easting"), xBox), Dialogs.Captioned(T("Northing"), yBox)),
+                Dialogs.Row(Dialogs.Captioned(T("Eye height"), observerBox), Dialogs.Captioned(T("Target height"), targetBox)),
+                Dialogs.Captioned(L.F("Largest distance ({0}, 0 = unlimited)", feet ? unit : "m"), distanceBox));
+            if (!await Dialogs.ShowAsync(this, T("Viewshed"), body, Dialogs.Primary(T("Compute")), () => true, false, width: 400)) return;
+
+            var (col, row) = geo.WorldToPixel((double)(xBox.Value ?? (decimal)x), (double)(yBox.Value ?? (decimal)y));
+            double eye = (double)(observerBox.Value ?? 1.8M), target = (double)(targetBox.Value ?? 0), distance = (double)(distanceBox.Value ?? 0);
+            var (cellX, cellY) = layer.Document.GroundCellSize;
+            await RunBusyAsync(T("Computing viewshed…"), T("Viewshed failed"), T("Viewshed cancelled."),
+                token => ViewshedAnalysis.Compute(raster, Math.Clamp((int)Math.Floor(col), 0, raster.Width - 1), Math.Clamp((int)Math.Floor(row), 0, raster.Height - 1),
+                    eye, target, distance > 0 ? distance : double.PositiveInfinity, cellX, cellY, earthCurvature: !feet, token),
+                result => AddComputedLayer(BuildDerivedDocument(result, layer.Document), "_viewshed", "Viewshed"));
         }
 
         /// <summary>Wraps a rendered colour image as a georeferenced 3-band (Red/Green/Blue) 8-bit dataset.</summary>
@@ -1346,21 +1371,34 @@ namespace RasterField
                 await MessageAsync(T("Band math"), T("This dataset is large and is shown in streaming mode, so its bands are never fully loaded into memory."));
                 return;
             }
-            var bandNames = Enumerable.Range(1, doc.Bands.Count).Select(i => $"b{i}").ToList();
-            var expr = await ShowBandMathDialogAsync(bandNames);
-            if (string.IsNullOrWhiteSpace(expr)) return;
-            await CreateDerivedAsync(new LayerRecipe("bandmath", layer, new Dictionary<string, string> { ["expr"] = expr! }), T("Evaluating expression…"));
+            if (await AskBandMathRecipeAsync(layer, null) is { } recipe) await CreateDerivedAsync(recipe, T("Evaluating expression…"));
         }
 
-        private async Task<string?> ShowBandMathDialogAsync(IReadOnlyList<string> bandNames, string initial = "")
+        private async Task<LayerRecipe?> AskBandMathRecipeAsync(RasterLayer src, LayerRecipe? initial)
         {
-            var exprBox = new TextBox { Watermark = T("e.g. (b1 - b2) / (b1 + b2)"), Text = initial, FontFamily = AppTheme.MonospaceFont };
+            static string Names(string prefix, RasterLayer layer) =>
+                string.Join(", ", Enumerable.Range(1, Math.Max(1, layer.Document.Bands.Count)).Select(i => prefix + i)) + " = " + layer.Name;
+            var others = _view.Layers.Where(l => !l.IsFrame && l.Raster != null && !ReferenceEquals(l, src)).ToList();
+            var secondBox = new ComboBox
+            {
+                ItemsSource = new[] { T("None") }.Concat(others.Select(l => l.Name)).ToList(),
+                SelectedIndex = initial?.Second == null ? 0 : others.IndexOf(initial.Second) + 1,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            RasterLayer? Second() => secondBox.SelectedIndex > 0 ? others[secondBox.SelectedIndex - 1] : null;
+            var bandText = Dialogs.Paragraph("");
+            void Update() => bandText.Text = Names("b", src) + (Second() is { } s ? "\n" + Names("c", s) : "");
+            secondBox.SelectionChanged += (_, _) => Update();
+            Update();
+            var exprBox = new TextBox { Watermark = T("e.g. (b1 - b2) / (b1 + b2)"), Text = initial?.Get("expr", "") ?? "", FontFamily = AppTheme.MonospaceFont };
             var body = Dialogs.Stack(
-                Dialogs.Paragraph(L.F("Available bands: {0}", string.Join(", ", bandNames))),
-                Dialogs.Hint(T("Operators + - * / and comparisons (> >= < <= == !=); functions abs, sqrt, exp, log, log10, min, max, pow, iif(cond, a, b); constants pi, e. A cell is no-data in the output if any band it references is no-data there.")),
-                exprBox);
-            return await Dialogs.ShowAsync<string?>(this, T("Band math"), body, Dialogs.Primary(T("Compute")), () => exprBox.Text, null,
+                Dialogs.Captioned(T("Second layer"), secondBox),
+                bandText,
+                exprBox,
+                Dialogs.Hint("+ - * /  > >= < <= == !=  abs sqrt exp log log10 min max pow  iif(a > b, x, y)  pi e"));
+            string? expr = await Dialogs.ShowAsync<string?>(this, T("Band math"), body, Dialogs.Primary(T("Compute")), () => exprBox.Text, null,
                 width: 460, opened: _ => { exprBox.Focus(); exprBox.SelectAll(); });
+            return string.IsNullOrWhiteSpace(expr) ? null : new LayerRecipe("bandmath", src, new Dictionary<string, string> { ["expr"] = expr! }, Second());
         }
 
         // ---- mosaic ----------------------------------------------------------------

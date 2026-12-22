@@ -6,9 +6,8 @@ namespace RasterField.Rasters
 {
     /// <summary>
     /// Line-of-sight visibility analysis from a single observer point over an elevation raster —
-    /// the classic "R2" viewshed: straight-line-of-sight against the terrain profile, ignoring
-    /// earth curvature and atmospheric refraction (a reasonable simplification for a local or
-    /// regional DEM; not intended for very-long-range analysis where curvature matters).
+    /// the classic "R2" viewshed: straight-line-of-sight against the terrain profile,
+    /// optionally lowered by earth curvature less the usual atmospheric refraction (k = 0.13).
     /// </summary>
     public static class ViewshedAnalysis
     {
@@ -21,18 +20,19 @@ namespace RasterField.Rasters
         /// <summary>
         /// Computes visibility from (<paramref name="observerCol"/>, <paramref name="observerRow"/>),
         /// whose eye is <paramref name="observerHeight"/> map units above the terrain there, out to
-        /// every cell within <paramref name="maxDistanceCells"/> cells (Euclidean, in cells;
-        /// defaults to the raster's own diagonal — i.e. unlimited). A target cell counts as
+        /// every cell within <paramref name="maxDistance"/> (in the units of the cell sizes; unlimited by default). A target cell counts as
         /// visible when the straight line from the observer's eye to <paramref name="targetHeight"/>
         /// units above that cell's terrain never dips below the intervening terrain profile.
+        /// <paramref name="earthCurvature"/> needs cell sizes and elevations in metres.
         /// </summary>
         /// <returns>
         /// A same-size raster: 1 = visible, 0 = not visible, no-data = outside
-        /// <paramref name="maxDistanceCells"/>, or the target's own elevation is no-data.
+        /// <paramref name="maxDistance"/>, or the target's own elevation is no-data.
         /// </returns>
         public static Raster Compute(
             Raster elevation, int observerCol, int observerRow,
-            double observerHeight = 1.8, double targetHeight = 0.0, int? maxDistanceCells = null,
+            double observerHeight = 1.8, double targetHeight = 0.0, double maxDistance = double.PositiveInfinity,
+            double cellSizeX = 1, double cellSizeY = 1, bool earthCurvature = false,
             CancellationToken cancellationToken = default)
         {
             if (elevation == null) throw new ArgumentNullException(nameof(elevation));
@@ -43,8 +43,9 @@ namespace RasterField.Rasters
                 throw new ArgumentException("The observer's own cell is no-data.", nameof(observerCol));
             cancellationToken.ThrowIfCancellationRequested();
 
-            int maxDist = maxDistanceCells ?? (int)Math.Ceiling(Math.Sqrt((double)w * w + (double)h * h));
-            if (maxDist < 1) throw new ArgumentOutOfRangeException(nameof(maxDistanceCells));
+            if (!(maxDistance > 0)) throw new ArgumentOutOfRangeException(nameof(maxDistance));
+            if (!(cellSizeX > 0) || !(cellSizeY > 0)) throw new ArgumentOutOfRangeException(nameof(cellSizeX), "Cell sizes must be positive.");
+            double bend = earthCurvature ? (1 - 0.13) / (2 * 6371000.0) : 0; // drop = bend · distance²
 
             double observerZ = elevation[observerRow, observerCol] + observerHeight;
             var output = new Raster(w, h, noDataValue: -1);
@@ -52,9 +53,10 @@ namespace RasterField.Rasters
 
             output.SetValueFast(observerRow, observerCol, Visible);
 
-            int minCol = Math.Max(0, observerCol - maxDist), maxCol = (int)Math.Min(w - 1, (long)observerCol + maxDist);
-            int minRow = Math.Max(0, observerRow - maxDist), maxRow = (int)Math.Min(h - 1, (long)observerRow + maxDist);
-            double maxDistSq = (double)maxDist * maxDist;
+            int reachX = (int)Math.Min(w, Math.Ceiling(maxDistance / cellSizeX)), reachY = (int)Math.Min(h, Math.Ceiling(maxDistance / cellSizeY));
+            int minCol = Math.Max(0, observerCol - reachX), maxCol = Math.Min(w - 1, observerCol + reachX);
+            int minRow = Math.Max(0, observerRow - reachY), maxRow = Math.Min(h - 1, observerRow + reachY);
+            double maxDistSq = maxDistance * maxDistance;
 
             var parallelOptions = new ParallelOptions { CancellationToken = cancellationToken };
             Parallel.For(minRow, maxRow + 1, parallelOptions, r =>
@@ -63,14 +65,14 @@ namespace RasterField.Rasters
                 {
                     if (r == observerRow && c == observerCol) continue;
 
-                    double dCol = c - observerCol, dRow = r - observerRow;
-                    if (dCol * dCol + dRow * dRow > maxDistSq) continue;
+                    double dx = (c - observerCol) * cellSizeX, dy = (r - observerRow) * cellSizeY, distSq = dx * dx + dy * dy;
+                    if (distSq > maxDistSq) continue;
 
                     float tz = elevation[r, c];
                     if (elevation.IsNoData(tz)) continue; // stays no-data: target itself unknown
 
                     output.SetValueFast(r, c, IsVisible(elevation, observerCol, observerRow,
-                        observerZ, c, r, tz + targetHeight, cancellationToken) ? Visible : NotVisible);
+                        observerZ, c, r, tz + targetHeight, bend * distSq, cancellationToken) ? Visible : NotVisible);
                 }
             });
 
@@ -78,7 +80,7 @@ namespace RasterField.Rasters
         }
 
         private static bool IsVisible(Raster elevation, int oc, int or_, double observerZ,
-            int tc, int tr, double targetZ, CancellationToken cancellationToken)
+            int tc, int tr, double targetZ, double drop, CancellationToken cancellationToken)
         {
             int steps = Math.Max(Math.Abs(tc - oc), Math.Abs(tr - or_));
             if (steps <= 1) return true; // adjacent cell: nothing can intervene
@@ -96,8 +98,8 @@ namespace RasterField.Rasters
                 float? terrain = RasterProfiler.BilinearSample(elevation, col + 0.5, row + 0.5);
                 if (terrain == null) continue; // unknown terrain here: assume it doesn't block
 
-                double lineOfSight = observerZ + t * (targetZ - observerZ);
-                if (terrain.Value > lineOfSight + epsilon) return false;
+                double lineOfSight = observerZ + t * (targetZ - drop - observerZ);
+                if (terrain.Value - drop * t * t > lineOfSight + epsilon) return false;
             }
             return true;
         }

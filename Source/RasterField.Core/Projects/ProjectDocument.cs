@@ -187,7 +187,7 @@ namespace RasterField.Projects
         internal ProjectLayer Clone()
         {
             var c = (ProjectLayer)MemberwiseClone();
-            if (Recipe != null) c.Recipe = new ProjectRecipe { Operation = Recipe.Operation, SourceLayerId = Recipe.SourceLayerId, Parameters = new Dictionary<string, string>(Recipe.Parameters) };
+            if (Recipe != null) c.Recipe = new ProjectRecipe { Operation = Recipe.Operation, SourceLayerId = Recipe.SourceLayerId, SecondLayerId = Recipe.SecondLayerId, Parameters = new Dictionary<string, string>(Recipe.Parameters) };
             return c;
         }
     }
@@ -200,6 +200,9 @@ namespace RasterField.Projects
 
         /// <summary><see cref="ProjectLayer.Id"/> of the source layer.</summary>
         public string? SourceLayerId { get; set; }
+
+        /// <summary><see cref="ProjectLayer.Id"/> of the second source layer, for operations on two layers.</summary>
+        public string? SecondLayerId { get; set; }
 
         /// <summary>Operation parameters, invariant-culture strings.</summary>
         public Dictionary<string, string> Parameters { get; set; } = new Dictionary<string, string>();
