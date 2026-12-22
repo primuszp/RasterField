@@ -179,8 +179,10 @@ namespace RasterField
                 {
                     var layer = FinishDesign();
                     if (layer == null) return;
-                    bool network = _accessPickingRoad; // one road of many: its section stays in the layer menu
-                    if (_designRules.Rules is { MinimumRadius: > 0 } limits)
+                    var kind = _accessPicking;
+                    bool network = kind != AccessPick.None; // one line of many: its section stays in the layer menu
+                    if (kind == AccessPick.MainTrail) layer.Recipe!.Parameters["main-trail"] = "true";
+                    else if (_designRules.Rules is { MinimumRadius: > 0 } limits)
                     {
                         if (await CreateRoadCurveAsync(RoadCurveRecipe(layer.Recipe!, limits), !network)) _view.SetVectorLayerVisible(layer, false); // the axis replaces it
                     }
@@ -188,7 +190,7 @@ namespace RasterField
                     if (network)
                     {
                         var road = _view.VectorLayers.LastOrDefault(l => l.Recipe?.Operation == "road-curve" && l.Recipe.Get("design", "") == layer.Recipe!.Get("design", "")) ?? layer;
-                        road.Name = Enumerable.Range(1, int.MaxValue).Select(n => L.F("Road {0}", n)).First(name => _view.VectorLayers.All(l => l.Name != name));
+                        road.Name = Enumerable.Range(1, int.MaxValue).Select(n => kind == AccessPick.MainTrail ? L.F("Main trail {0}", n) : L.F("Road {0}", n)).First(name => _view.VectorLayers.All(l => l.Name != name));
                         ShowAccessPanel();
                         RefreshAccess();
                         QueueRebuildLayersPanel();
@@ -199,7 +201,7 @@ namespace RasterField
             {
                 if (_designSession != null && _designSession.Segments.Count > 0 &&
                     !await ConfirmAsync(T("Neutral line"), T("Discard the current working line?"), T("Discard trial"))) return;
-                _accessPickingRoad = false;
+                _accessPicking = AccessPick.None;
                 ClearDesign();
                 SetPathTool(PathTool.None);
             };
@@ -378,7 +380,8 @@ namespace RasterField
                     _designCts?.Dispose();
                     var token = (_designCts = new CancellationTokenSource()).Token;
                     double maximumLength = (double)(_designMaxLength.Value ?? 10000);
-                    var limits = _designRules.Rules;
+                    // A main trail has a grade of its own and no road curves.
+                    var limits = _accessPicking == AccessPick.MainTrail ? new RoadRules { MinimumRadius = 0, MaximumGradePercent = (double)(_accessMainGrade.Value ?? 20) } : _designRules.Rules;
                     grade = limits.MaximumGradePercent;
                     var connection = grade == 0 ? null : await Task.Run(() => NeutralConnector.Connect(surface, x, y, b.X, b.Y, grade, step, maximumLength, token, deviation, limits.MinimumRadius > 0 ? limits : null), token);
                     if (generation != _designGeneration || !ReferenceEquals(_view.ActiveLayer, source) || !ReferenceEquals(source.Document, document) || source.ActiveBand != band) return;
@@ -634,7 +637,7 @@ namespace RasterField
         {
             StopContinuousDesign(); _designPickingTarget = false;
             _designCts?.Cancel(); _designGeneration++;
-            if (_designSession == null) _accessPickingRoad = false;
+            if (_designSession == null) _accessPicking = AccessPick.None;
             _designBusy = false; _designPaused = true;
             _view.NeutralDesignActive = false;
             _designPickingStart = false;

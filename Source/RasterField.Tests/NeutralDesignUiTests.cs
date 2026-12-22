@@ -6,6 +6,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using RasterField.Rasters;
 using RasterField.Vectors;
 using Xunit;
@@ -245,6 +247,56 @@ public sealed class NeutralDesignUiTests
             var again = Field<RasterView>(restored, "_view").VectorLayers.ToArray();
             Assert.Equal(trails.Lineage, again.Single(l => l.Recipe?.Operation == "skid-trails").Lineage);
             Assert.Equal(ZoneGeometry.Zones(zone.Document).Area, ZoneGeometry.Zones(again.Single(l => l.Recipe?.Operation == "zone").Document).Area, 3);
+        }), CancellationToken.None);
+
+    [Fact]
+    public Task A_main_trail_keeps_its_own_grade_and_counts_apart_from_the_roads() => _session.Dispatch(() =>
+        WithTerrain(async (window, view, directory) =>
+        {
+            async Task Make(string kind, double ax, double ay, double bx, double by)
+            {
+                Field<ListBox>(window, "_designMode").SelectedIndex = 1;
+                Invoke(window, "SetPathTool", PathTool.NeutralLine);
+                var picking = typeof(MainWindow).GetField("_accessPicking", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                picking.SetValue(window, Enum.Parse(picking.FieldType, kind));
+                await Call(window, "DispatchNeutralPointAsync", ax, ay);
+                await Call(window, "DispatchNeutralPointAsync", bx, by);
+                Field<Button>(window, "_designFinish").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(50);
+                window.OwnedWindows.Single().GetVisualDescendants().OfType<Button>().Last(b => b.IsDefault || b.Classes.Contains("accent")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                for (int i = 0; i < 100 && picking.GetValue(window)!.ToString() != "None"; i++) await Task.Delay(20);
+                Assert.Empty(window.OwnedWindows);
+            }
+            Field<RoadRulesEditor>(window, "_designRules").Rules = new RoadRules { MinimumRadius = 4, MaximumGradePercent = 5 };
+            Field<NumericUpDown>(window, "_designStep").Value = 5;
+            Field<NumericUpDown>(window, "_accessMainGrade").Value = 3;
+            await Make("Road", 30, 60, 60, 60);
+            await Make("MainTrail", 60, 60, 90, 60);
+            var main = view.VectorLayers.Single(l => l.Recipe!.Parameters.ContainsKey("main-trail"));
+            Assert.InRange(Math.Abs(main.DesignData!.Record.GradePercent), 0.1, 3 + 1e-9); // its own limit, not the road's 5 %
+            Assert.True(main.IsVisible);
+            Assert.Single(view.VectorLayers, l => l.Recipe!.Operation == "road-curve"); // the main trail gets no road axis
+            Assert.Single(Field<StackPanel>(window, "_accessMainTrails").Children);
+
+            Field<NumericUpDown>(window, "_accessReach").Value = 5;
+            await Call(window, "PlanSkidTrailsAsync");
+            string text = Field<TextBlock>(window, "_accessResult").Text!;
+            Assert.Contains(L.F("Main trails: {0:N0} m · {1:0.#} m/ha", 1, 1).Split(':')[0], text);
+            string loose = L.F("Does not reach a road: {0}", main.Name);
+            Assert.DoesNotContain(loose, text);
+            string roads = view.VectorLayers.Single(l => l.Recipe!.Operation == "skid-trails").Recipe!.Parameters["roads"];
+            Assert.Equal(2, ZoneGeometry.LinePoints(roads).Count());
+
+            string project = Path.Combine(directory, "main.rfproj");
+            typeof(MainWindow).GetField("_projectPath", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(window, project);
+            await Call(window, "SaveProjectAsync", false);
+            using var restored = new MainWindow();
+            await restored.LoadProjectAsync(project);
+            Assert.Single(Field<RasterView>(restored, "_view").VectorLayers, l => l.Recipe!.Parameters.ContainsKey("main-trail"));
+
+            await Make("MainTrail", 30, 90, 60, 90); // starts away from every road
+            await Call(window, "ShowOpenedAreaAsync");
+            Assert.EndsWith(L.F("Does not reach a road: {0}", L.F("Main trail {0}", 2)), Field<TextBlock>(window, "_accessResult").Text!);
         }), CancellationToken.None);
 
     [Fact]

@@ -22,6 +22,12 @@ namespace RasterField
             return lines.Length == 0 ? null : new MultiLineString(lines).AsText();
         }
 
+        /// <summary>A <see cref="Lines"/> text without any line.</summary>
+        public const string NoLines = "MULTILINESTRING EMPTY";
+
+        /// <summary>Whether two <see cref="Lines"/> texts meet, within a metre.</summary>
+        public static bool Touch(string a, string b) => new WKTReader().Read(a).IsWithinDistance(new WKTReader().Read(b), 1);
+
         /// <summary>The lines of two <see cref="Lines"/> texts together.</summary>
         public static string JoinLines(string a, string b) => new MultiLineString(LineStrings(a).Concat(LineStrings(b)).ToArray()).AsText();
 

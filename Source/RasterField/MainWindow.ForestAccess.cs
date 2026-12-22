@@ -15,19 +15,22 @@ using Geometry = NetTopologySuite.Geometries.Geometry;
 
 namespace RasterField
 {
-    /// <summary>Forest access: roads, the permanent skid trails between them and the area they open up.</summary>
+    /// <summary>Forest access: roads, main trails on neutral lines, the permanent skid trails between them and the area they open up.</summary>
     public sealed partial class MainWindow
     {
         private const int AccessTab = 4;
-        private readonly StackPanel _accessRoads = new() { Spacing = 2 };
+        private enum AccessPick { None, Road, MainTrail }
+        private readonly StackPanel _accessRoads = new() { Spacing = 2 }, _accessMainTrails = new() { Spacing = 2 };
         private readonly Dictionary<VectorLayer, bool> _accessRoadChoices = new();
         private readonly ComboBox _accessArea = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
         private List<VectorLayer> _accessAreas = new();
         private readonly NumericUpDown _accessReach = new() { Value = 20, Minimum = 1, Maximum = 1000, Increment = 5, FormatString = "0.##", Width = 92 };
+        private readonly NumericUpDown _accessMainGrade = new() { Value = 20, Minimum = 1, Maximum = 100, Increment = 1, FormatString = "0.##", Width = 92 };
         private readonly NumericUpDown _accessGrade = new() { Value = 30, Minimum = 1, Maximum = 100, Increment = 5, FormatString = "0.##", Width = 92 };
         private readonly NumericUpDown _accessLength = new() { Value = 400, Minimum = 10, Maximum = 100000, Increment = 50, FormatString = "0", Width = 92 };
         private readonly TextBlock _accessResult = new() { TextWrapping = TextWrapping.Wrap };
-        private bool _accessPickingRoad, _accessPickingArea;
+        private AccessPick _accessPicking;
+        private bool _accessPickingArea;
 
         private TabItem BuildAccessTab()
         {
@@ -38,11 +41,11 @@ namespace RasterField
                 return button;
             }
             static Control Tip(Control field, string text) { ToolTip.SetTip(field, text); return field; }
-            var newRoad = Wide(T("+ New road"), () =>
+            Button NewLine(string text, AccessPick kind) => Wide(text, () =>
             {
                 _designMode.SelectedIndex = 1;
                 SetPathTool(PathTool.NeutralLine);
-                _accessPickingRoad = true;
+                _accessPicking = kind;
                 return Task.CompletedTask;
             });
             var draw = Wide(T("Draw area"), () =>
@@ -56,11 +59,12 @@ namespace RasterField
             _view.PathFinished += async (_, _) => await KeepDrawnAreaAsync();
             var plan = Wide(T("Plan skid trails"), PlanSkidTrailsAsync);
             plan.Classes.Add("accent");
+            var mainForm = Dialogs.Form((T("Main trail grade (%)"), Tip(_accessMainGrade, T("The largest; the line keeps one even grade."))));
             var form = Dialogs.Form(
                 (T("Reach (m)"), Tip(_accessReach, T("Winching distance on each side; trails are twice as far apart."))),
                 (T("Grade (%)"), Tip(_accessGrade, T("The largest along a trail."))),
-                (T("Longest way (m)"), Tip(_accessLength, T("Along the trails to the road."))));
-            foreach (var (field, name) in new (Control, string)[] { (_accessArea, "Area"), (_accessReach, "Reach (m)"), (_accessGrade, "Grade (%)"), (_accessLength, "Longest way (m)") })
+                (T("Longest way (m)"), Tip(_accessLength, T("Along the trails to a road or main trail."))));
+            foreach (var (field, name) in new (Control, string)[] { (_accessArea, "Area"), (_accessMainGrade, "Main trail grade (%)"), (_accessReach, "Reach (m)"), (_accessGrade, "Grade (%)"), (_accessLength, "Longest way (m)") })
                 Avalonia.Automation.AutomationProperties.SetName(field, T(name));
             var callout = new Border { Child = _accessResult };
             callout.Classes.Add("callout");
@@ -76,7 +80,8 @@ namespace RasterField
                     Content = new StackPanel
                     {
                         Margin = new Avalonia.Thickness(10), Spacing = 8,
-                        Children = { Dialogs.Captioned(T("Area"), _accessArea), draw, Dialogs.Captioned(T("Roads"), _accessRoads), newRoad, form, plan, callout, Wide(T("Opened-up area"), ShowOpenedAreaAsync) },
+                        Children = { Dialogs.Captioned(T("Area"), _accessArea), draw, Dialogs.Captioned(T("Roads"), _accessRoads), NewLine(T("+ New road"), AccessPick.Road),
+                            Dialogs.Captioned(T("Main trails"), _accessMainTrails), mainForm, NewLine(T("+ New main trail"), AccessPick.MainTrail), form, plan, callout, Wide(T("Opened-up area"), ShowOpenedAreaAsync) },
                     },
                 },
             };
@@ -85,7 +90,7 @@ namespace RasterField
         /// <summary>Opens the panel; from a trail layer, with the values it was made with.</summary>
         private LayerRecipe? ShowAccessPanel(LayerRecipe? recipe = null)
         {
-            _accessPickingRoad = false;
+            _accessPicking = AccessPick.None;
             SetPathTool(PathTool.None);
             if (!_leftDockVisible) { _leftDockVisible = true; ApplyDockVisibility(); }
             _analysisTabs.SelectedIndex = AccessTab;
@@ -107,20 +112,23 @@ namespace RasterField
                 && !(l.Recipe?.Operation == "neutral-design" && axes.Contains(l.Recipe.Get("design", ""))) && ZoneGeometry.Lines(l.Document) != null).ToList();
             foreach (var gone in _accessRoadChoices.Keys.Except(roads).ToList()) _accessRoadChoices.Remove(gone);
             _accessRoads.Children.Clear();
+            _accessMainTrails.Children.Clear();
             foreach (var road in roads)
             {
                 if (!_accessRoadChoices.ContainsKey(road)) _accessRoadChoices[road] = road.Recipe != null || road.DesignData != null; // a line from a file may be anything
                 var box = new CheckBox { Content = new TextBlock { Text = road.Name, TextTrimming = TextTrimming.CharacterEllipsis }, IsChecked = _accessRoadChoices[road] };
                 box.IsCheckedChanged += (_, _) => _accessRoadChoices[road] = box.IsChecked == true;
-                _accessRoads.Children.Add(box);
+                (IsMainTrail(road) ? _accessMainTrails : _accessRoads).Children.Add(box);
             }
-            if (roads.Count == 0) _accessRoads.Children.Add(Dialogs.Hint(T("No road yet.")));
+            if (_accessRoads.Children.Count == 0) _accessRoads.Children.Add(Dialogs.Hint(T("No road yet.")));
 
             var chosen = _accessArea.SelectedIndex > 0 ? _accessAreas[_accessArea.SelectedIndex - 1] : null;
             _accessAreas = _view.VectorLayers.Where(l => l.Recipe?.Parameters.ContainsKey("area") != true && ZoneGeometry.HasZones(l.Document)).ToList();
             _accessArea.ItemsSource = _accessAreas.Select(l => l.Name).Prepend(T("Whole terrain")).ToList();
             _accessArea.SelectedIndex = chosen == null ? 0 : _accessAreas.IndexOf(chosen) + 1;
         }
+
+        private static bool IsMainTrail(VectorLayer layer) => layer.Recipe is { Operation: "neutral-design" } r && r.Get("main-trail", false);
 
         private static string AreaText(VectorLayer? layer) => layer == null ? "" : ZoneGeometry.Zones(layer.Document).AsText();
 
@@ -150,7 +158,7 @@ namespace RasterField
             if (await AccessInputAsync() is not { } input) return;
             var recipe = new LayerRecipe("skid-trails", input.Source, new Dictionary<string, string>
             {
-                ["roads"] = input.Roads, ["area"] = input.Area, ["reach"] = LayerRecipe.Num(input.Reach), ["band"] = LayerRecipe.Num(input.Source.ActiveBand),
+                ["roads"] = ZoneGeometry.JoinLines(input.Roads, input.MainTrails), ["area"] = input.Area, ["reach"] = LayerRecipe.Num(input.Reach), ["band"] = LayerRecipe.Num(input.Source.ActiveBand),
                 ["grade"] = LayerRecipe.Num((double)(_accessGrade.Value ?? 30)), ["length"] = LayerRecipe.Num((double)(_accessLength.Value ?? 400)),
             });
             if (await PlaceAccessLayerAsync(recipe, T("Planning skid trails…")) is not { } trails) return;
@@ -163,28 +171,41 @@ namespace RasterField
             if (await AccessInputAsync() is not { } input) return;
             var trails = AccessLayer("skid-trails", input.Source, input.Area);
             string? trailLines = trails == null ? null : ZoneGeometry.Lines(trails.Document);
-            string lines = trailLines == null ? input.Roads : ZoneGeometry.JoinLines(input.Roads, trailLines);
+            string lines = ZoneGeometry.JoinLines(input.Roads, input.MainTrails);
+            if (trailLines != null) lines = ZoneGeometry.JoinLines(lines, trailLines);
             var zone = await PlaceAccessLayerAsync(ZoneRecipe(input.Source, T("Opened-up area"), lines, input.Reach, input.Area), T("Creating the zone…"));
             if (zone == null) return;
             // Under the lines, right above the terrain.
             while (_view.DrawOrder.ToList() is var order && order.IndexOf(zone) is var at and > 0 && order[at - 1] is VectorLayer) _view.MoveLayerDown(zone);
 
             var area = AccessArea(input.Source, input.Area);
-            double hectares = area.Area / 10000, roads = ZoneGeometry.Length(input.Roads, area), length = trailLines == null ? 0 : ZoneGeometry.Length(trailLines, area);
+            double hectares = area.Area / 10000, roads = ZoneGeometry.Length(input.Roads, area), main = ZoneGeometry.Length(input.MainTrails, area), length = trailLines == null ? 0 : ZoneGeometry.Length(trailLines, area);
             _accessResult.Text = zone.Lineage + "\n" + L.F("Roads: {0:N0} m · {1:0.#} m/ha", roads, roads / hectares)
-                + (length > 0 ? "\n" + L.F("Trails: {0:N0} m · {1:0.#} m/ha", length, length / hectares) : "");
+                + (main > 0 ? "\n" + L.F("Main trails: {0:N0} m · {1:0.#} m/ha", main, main / hectares) : "")
+                + (length > 0 ? "\n" + L.F("Trails: {0:N0} m · {1:0.#} m/ha", length, length / hectares) : "")
+                + (input.Loose.Length > 0 ? "\n" + L.F("Does not reach a road: {0}", input.Loose) : "");
             Avalonia.Threading.Dispatcher.UIThread.Post(() => _accessResult.BringIntoView(), Avalonia.Threading.DispatcherPriority.Background);
         }
 
-        /// <summary>The panel's roads, area and reach on the elevation layer, or null after telling what is missing.</summary>
-        private async Task<(RasterLayer Source, string Roads, string Area, double Reach)?> AccessInputAsync()
+        /// <summary>The panel's roads, main trails (and the names of those that reach no road), area and reach on the elevation layer, or null after telling what is missing.</summary>
+        private async Task<(RasterLayer Source, string Roads, string MainTrails, string Loose, string Area, double Reach)?> AccessInputAsync()
         {
             RefreshAccess();
-            var roads = _accessRoadChoices.Where(c => c.Value).Select(c => ZoneGeometry.Lines(c.Key.Document)!).ToList();
+            var chosen = _accessRoadChoices.Where(c => c.Value).Select(c => (c.Key.Name, Main: IsMainTrail(c.Key), Lines: ZoneGeometry.Lines(c.Key.Document)!)).ToList();
+            var roads = chosen.Where(c => !c.Main).Select(c => c.Lines).ToList();
             if (roads.Count == 0) { await MessageAsync(T("Forest access"), T("Pick a road first.")); return null; }
             var area = _accessArea.SelectedIndex > 0 ? _accessAreas[_accessArea.SelectedIndex - 1] : null;
             if (await NeutralSourceAsync(T("Forest access")) is not { } loaded) return null;
-            return (loaded.Source, roads.Aggregate(ZoneGeometry.JoinLines), AreaText(area), (double)(_accessReach.Value ?? 20));
+            string road = roads.Aggregate(ZoneGeometry.JoinLines), joined = road;
+            var loose = chosen.Where(c => c.Main).ToList();
+            string mainTrails = loose.Select(c => c.Lines).Aggregate(ZoneGeometry.NoLines, ZoneGeometry.JoinLines);
+            // A main trail may reach the road through another one.
+            while (loose.FindIndex(c => ZoneGeometry.Touch(c.Lines, joined)) is var next and >= 0)
+            {
+                joined = ZoneGeometry.JoinLines(joined, loose[next].Lines);
+                loose.RemoveAt(next);
+            }
+            return (loaded.Source, road, mainTrails, string.Join(", ", loose.Select(c => c.Name)), AreaText(area), (double)(_accessReach.Value ?? 20));
         }
 
         private VectorLayer? AccessLayer(string operation, RasterLayer source, string area) => _view.VectorLayers.LastOrDefault(l =>
@@ -213,7 +234,7 @@ namespace RasterField
             var vector = VectorDocumentLike(source);
             foreach (var trail in trails)
             {
-                var line = new VectorPolyline { Attribute = L.F("{0:N0} m · {1:N0} m to the road", trail.Length, trail.DistanceToRoad) };
+                var line = new VectorPolyline { Attribute = L.F("{0:N0} m · {1:N0} m to a road or main trail", trail.Length, trail.DistanceToRoad) };
                 foreach (var p in trail.Points) line.Points.Add(p);
                 vector.Objects.Add(line);
             }
