@@ -509,9 +509,9 @@ namespace RasterField
             static string Key(string? unit) => (unit ?? "").Trim().ToUpperInvariant().Replace(' ', '_');
             static bool IsMetres(string key) => key is "M" or "METER" or "METERS" or "METRE" or "METRES";
             static bool IsForeign(string key) => key is "FEET" or "FOOT" or "FT" or "US_SURVEY_FEET" or "USFEET" or "US_FT"
-                or "DEGREES" or "DEGREE" or "DEG" or "KILOMETERS" or "KILOMETRES" or "KM";
+                or "KILOMETERS" or "KILOMETRES" or "KM";
 
-            if (space.CoordinateType == ErsCoordinateType.Ll) return (false, null);
+            if (space.IsGeographic) return (false, null);
             string horizontal = Key(space.Units);
             string vertical = Key(zUnits);
             if (IsForeign(horizontal) || IsForeign(vertical)) return (false, null);

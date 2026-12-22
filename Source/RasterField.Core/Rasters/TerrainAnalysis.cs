@@ -30,8 +30,8 @@ namespace RasterField.Rasters
     /// standard Lambertian reflectance model for hillshade.
     /// </summary>
     /// <remarks>
-    /// Edge cells replicate their nearest interior neighbour (the usual convention) rather than
-    /// wrapping or shrinking the output — the result is always the same size as the input. A 3&#215;3
+    /// Beyond the edge the surface continues in a straight line (as <c>gdaldem -compute_edges</c>), so a plane keeps
+    /// its slope there and the result has the size of the input; curvature is less exact in edge cells. A 3&#215;3
     /// window touching a no-data cell propagates no-data to the output cell.
     /// </remarks>
     public static class TerrainAnalysis
@@ -148,7 +148,7 @@ namespace RasterField.Rasters
             return output;
         }
 
-        /// <summary>Gathers the 3&#215;3 neighbourhood around (col,row), replicating the edge; <see langword="false"/> if any cell is no-data.</summary>
+        /// <summary>Gathers the 3&#215;3 neighbourhood around (col,row), continuing the surface past the edge; <see langword="false"/> if any cell is no-data.</summary>
         private static bool TryGetWindow(Raster raster, int col, int row, out Window3x3 z)
         {
             int width = raster.Width;
@@ -171,6 +171,16 @@ namespace RasterField.Rasters
                 return false;
             }
 
+            if (left == col || right == col || top == middle || bottom == middle)
+            {
+                double a = z0, b = z1, c = z2, d = z3, e = z4, f = z5, g = z6, h = z7, i = z8;
+                if (left == col) { a = 2 * b - c; d = 2 * e - f; g = 2 * h - i; }
+                else if (right == col) { c = 2 * b - a; f = 2 * e - d; i = 2 * h - g; }
+                if (top == middle) { a = 2 * d - g; b = 2 * e - h; c = 2 * f - i; }
+                else if (bottom == middle) { g = 2 * d - a; h = 2 * e - b; i = 2 * f - c; }
+                z = new Window3x3(a, b, c, d, e, f, g, h, i);
+                return true;
+            }
             z = new Window3x3(z0, z1, z2, z3, z4, z5, z6, z7, z8);
             return true;
         }

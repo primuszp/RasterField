@@ -195,7 +195,7 @@ namespace RasterField
                 Dialogs.Captioned(T("First (baseline)"), pair.First),
                 Dialogs.Captioned(T("Second (newer)"), pair.Second),
                 pair.Warning,
-                Dialogs.Captioned(T("Absolute change threshold"), thresholdBox),
+                Dialogs.Captioned(T("Threshold (smaller changes are not counted)"), thresholdBox),
                 zoneBox,
                 streamingHint);
             var choice = await Dialogs.ShowAsync<(int First, int Second, double Threshold, bool Zone)?>(this, T("Compare rasters — ΔZ and volume"), body, run,
@@ -225,8 +225,7 @@ namespace RasterField
                 if (materialized != null)
                 {
                     string layerName = $"{second.Name} − {first.Name} (ΔZ)";
-                    string lineage = string.Format(CultureInfo.CurrentCulture,
-                        "ΔZ: {0} − {1} · {2} · |ΔZ| > {3:g6}: {4:N2} {9}² ({5:N0} cells) · cut {6:N2} {9}³ · fill {7:N2} {9}³ · net {8:N2} {9}³",
+                    string lineage = L.F("ΔZ: {0} − {1} · {2} · |ΔZ| > {3:g6}: {4:N2} {9}² ({5:N0} cells) · cut {6:N2} {9}³ · fill {7:N2} {9}³ · net {8:N2} {9}³",
                         second.Name, first.Name, scope, choice.Value.Threshold, result.ThresholdArea,
                         result.ThresholdCellCount, result.CutVolume, result.FillVolume, result.NetVolume, unit);
                     AddDerivedRasterLayer(BuildDerivedDocument(materialized.Difference, first.Document), layerName, lineage);
@@ -238,8 +237,7 @@ namespace RasterField
                 string streamedNote = materialized == null
                     ? T("The large rasters were analysed tile by tile; no full in-memory ΔZ layer was created.") + "\n\n"
                     : string.Empty;
-                await MessageAsync(T("Raster comparison complete"), streamedNote + string.Format(CultureInfo.CurrentCulture,
-                    "{0}\n\nΔZ min / max: {1:N3} / {2:N3} {9}\nMean: {3:N3} {9}   σ: {4:N3} {9}\n|ΔZ| > {5:N3}: {6:N2} {9}² ({7:N0} cells)\n\nCut: {8:N2} {9}³\nFill: {10:N2} {9}³\nNet (fill − cut): {11:N2} {9}³",
+                await MessageAsync(T("Raster comparison complete"), streamedNote + L.F("{0}\n\nΔZ min / max: {1:N3} / {2:N3} {9}\nMean: {3:N3} {9}   σ: {4:N3} {9}\n|ΔZ| > {5:N3}: {6:N2} {9}² ({7:N0} cells)\n\nCut: {8:N2} {9}³\nFill: {10:N2} {9}³\nNet (fill − cut): {11:N2} {9}³",
                     scope, result.Minimum, result.Maximum, result.Mean, result.StandardDeviation,
                     choice.Value.Threshold, result.ThresholdArea, result.ThresholdCellCount,
                     result.CutVolume, unit, result.FillVolume, result.NetVolume));

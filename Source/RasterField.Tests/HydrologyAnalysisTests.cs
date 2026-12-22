@@ -28,6 +28,31 @@ namespace RasterField.Tests
         }
 
         [Fact]
+        public void Filled_depressions_and_flats_drain_to_the_edge()
+        {
+            const int n = 40;
+            var random = new System.Random(1);
+            var z = new Raster(n, n);
+            for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) z[y, x] = random.Next(0, 5); // pits and flats everywhere
+            z[20, 20] = float.NaN;
+
+            var filled = HydrologyAnalysis.FillDepressions(z);
+            var dir = HydrologyAnalysis.FlowDirection(filled, 1, 1);
+            for (int y = 1; y < n - 1; y++)
+                for (int x = 1; x < n - 1; x++)
+                {
+                    if (System.Math.Abs(y - 20) <= 1 && System.Math.Abs(x - 20) <= 1) continue; // drains into the gap
+                    Assert.True(filled[y, x] >= z[y, x]);
+                    Assert.NotEqual(0f, dir[y, x]);
+                }
+            Assert.True(float.IsNaN(filled[20, 20]));
+
+            var bowl = new Raster(5, 5, new float[] { 9, 9, 9, 9, 9, 9, 5, 5, 5, 9, 9, 5, -3, 5, 7, 9, 5, 5, 5, 9, 9, 9, 9, 9, 9 });
+            Assert.Equal(7f, HydrologyAnalysis.FillDepressions(bowl)[2, 2], 3); // the spill level
+            Assert.Equal(-3f, bowl[2, 2]);
+        }
+
+        [Fact]
         public void FlowDirection_marks_a_local_minimum_as_a_sink()
         {
             // a bowl: centre is the lowest cell, nothing to flow to.

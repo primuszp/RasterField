@@ -60,6 +60,17 @@ namespace RasterField.Tests
         }
 
         [Fact]
+        public void A_plane_keeps_its_slope_aspect_and_zero_curvature_in_edge_cells()
+        {
+            var plane = new Raster(6, 5);
+            for (int y = 0; y < 5; y++) for (int x = 0; x < 6; x++) plane[y, x] = 0.5f * x + 0.25f * y;
+
+            Assert.All(TerrainAnalysis.Slope(plane, 1, 1, SlopeUnits.Percent).Samples, v => Assert.Equal(55.9017, v, 3));
+            Assert.All(TerrainAnalysis.Aspect(plane, 1, 1).Samples, v => Assert.Equal(296.565, v, 0.01));
+            Assert.All(TerrainAnalysis.Curvature(plane, 1, 1).Samples, v => Assert.Equal(0.0, v, 5));
+        }
+
+        [Fact]
         public void Slope_in_percent_matches_rise_over_run_times_100()
         {
             const double k = 0.5;

@@ -84,14 +84,14 @@ Robustness: LF/CRLF, UTF‑8 BOM, missing optional blocks, `NrOfBands` absent �
 | `BilRasterWriter` | **Inverse** of the reader: writes bands in BIL order, rounds & clamps for integer cell types, substitutes the null value for no‑data. |
 | `Raster` | Flat `float[]` band, no‑data aware; `RasterStatistics` (min/max/mean/σ, one pass), `RasterHistogram` (percentile stretches). |
 | `IRasterSource` / `GdalRasterSource` | Format-independent window/overview access, with a GDAL-backed implementation for GeoTIFF. |
-| `RasterChangeAnalysis` | Aligned-grid `second − first` ΔZ, statistics, absolute-threshold area and cut/fill/net volumes; optionally restricted to a world-coordinate polygon. `ComputeSummary(IRasterSource, …)` processes matching bounded tiles without creating a full difference band, while `MemoryRasterSource` lets the same path compare a loaded layer with a streamed one. |
+| `RasterChangeAnalysis` | Aligned-grid `second − first` ΔZ, statistics, absolute-threshold area and cut/fill/net volumes (changes up to the threshold are left out of both); optionally restricted to a world-coordinate polygon. `ComputeSummary(IRasterSource, …)` processes matching bounded tiles without creating a full difference band, while `MemoryRasterSource` lets the same path compare a loaded layer with a streamed one. |
 | `RasterGeoReference` | Affine image ⇄ world mapping from `RegistrationCoord` / `RegistrationCell` / `CellInfo` / `Rotation`: `PixelToWorld`, `WorldToPixel`, `WorldToCell`, `WorldBounds`. |
 | `NoDataFiller` | Patches no-data gaps, non-destructively, **restricted to the convex hull of the raster's valid data** — a genuine internal gap (sensor dropout, cloud mask, stripe, …) gets filled, but the no-data margin *outside* the data's actual footprint (a rotated scene's background corners, a mosaic's missing corner, …) is always left untouched. `FillNearest` — classic two-pass nearest-valid-cell propagation (Rosenfeld & Pfaltz, 1966; same operation as Esri's *Nibble* / GRASS's `r.grow.distance`), no distance limit. `FillInverseDistanceWeighted` — GDAL's `GDALFillNodata` algorithm: directional ray search + inverse-distance-weighted average + optional smoothing, finished off with a nearest-neighbour backstop so every in-hull gap ends up filled regardless of the chosen search distance. `CountNoDataWithinHull` reports just the real gaps, separate from `CountNoData`'s raw (hull-inclusive-and-exclusive) total. The hull itself (`ConvexHull.Compute`) is a standard, reusable Andrew's-monotone-chain implementation. |
 | `RasterClipper` / `ErsDocument.Clip(...)` / `.ClipToWorldExtent(...)` | Crops a raster (and, at the document level, re-anchors the georeference so the crop's origin lands exactly where it did in the source — correct even under rotation) to a pixel window or a world-coordinate extent. Works whether or not the raster is loaded: with no bands loaded it reads straight from disk (see `RasterSource` below), so it doubles as the extraction tool for a large dataset. |
 | `RasterSource` | Random-access reader over the data file: `ReadWindow(x, y, w, h, stepX, stepY)` reads only an arbitrary sub-window, optionally decimated; `ReadOverview(maxW, maxH)` reads a whole-image preview decimated to fit. Seeking past skipped rows is O(1), so both stay fast regardless of the file's true size — the basis of the large-dataset support below. |
 | `RasterProfiler` | Samples a raster along an arbitrary line — `Sample`/`SampleWorld` return evenly-spaced `ProfileSample`s (distance, location, value) via `BilinearSample`, which follows the same corner-addressed convention as `RasterGeoReference` (a cell's value sits at its centre) and excludes no-data corners from the weighted average rather than poisoning the whole sample. `SamplePolylineWorld(IRasterSource, …)` profiles huge streamed rasters through a bounded 256×256 tile cache instead of loading the band. The basis of the app's Profile tool. |
-| `TerrainAnalysis` | `Slope`, `Aspect`, `Hillshade` from an elevation raster, using Horn's (1981) 3×3 gradient method and the standard Lambertian reflectance model — the same defaults as `gdaldem`/Esri's Slope, Aspect and Hillshade tools. `Curvature` (Zevenbergen & Thorne, 1987): `General` (convex/concave overall shape), `Profile` (along the slope — governs flow acceleration) and `Plan` (across the slope — governs flow convergence); the direction-dependent Profile/Plan fall back, on a perfectly flat gradient, to the exact directional average `-(D+E)` (half of General). A 3×3 window touching no-data propagates no-data to that output cell; edges replicate their nearest interior neighbour. |
-| `HydrologyAnalysis` | `FlowDirection` — classic single-flow-direction "D8" model, Esri's power-of-two encoding (0 = sink). `FlowAccumulation` — the upstream contributing-cell count for every cell, computed in one topological (Kahn's-algorithm) pass over the flow-direction DAG (guaranteed acyclic, since D8 only ever flows to a strictly lower cell). |
+| `TerrainAnalysis` | `Slope`, `Aspect`, `Hillshade` from an elevation raster, using Horn's (1981) 3×3 gradient method and the standard Lambertian reflectance model — the same defaults as `gdaldem`/Esri's Slope, Aspect and Hillshade tools. `Curvature` (Zevenbergen & Thorne, 1987): `General` (convex/concave overall shape), `Profile` (along the slope — governs flow acceleration) and `Plan` (across the slope — governs flow convergence); the direction-dependent Profile/Plan fall back, on a perfectly flat gradient, to the exact directional average `-(D+E)` (half of General). A 3×3 window touching no-data propagates no-data to that output cell; past the edge the surface continues in a straight line, so a plane keeps its slope there. |
+| `HydrologyAnalysis` | `FillDepressions` — priority flood (Barnes et al., 2014): raises pits to their spill level and gives flats a minimal fall, so every cell drains to the edge or a gap. `FlowDirection` — classic single-flow-direction "D8" model, Esri's power-of-two encoding (0 = sink). `FlowAccumulation` — the upstream contributing-cell count for every cell, computed in one topological (Kahn's-algorithm) pass over the flow-direction DAG (guaranteed acyclic, since D8 only ever flows to a strictly lower cell). |
 | `ViewshedAnalysis` | Line-of-sight visibility from an observer point ("R2" viewshed — straight-line-of-sight against the terrain profile, no earth-curvature correction): 1/0/no-data per cell, with observer/target height offsets and an optional distance cap. |
 | `ReliefShader` (`RasterField.Rendering`) | Shading beyond palette colourisation: `MultidirectionalHillshade` averages several `TerrainAnalysis.Hillshade` azimuths (avoiding one light's harsh cast shadows — in the spirit of Mark, 1992); `RenderSwissStyle` adds an aerial-perspective tint (paler/cooler at higher elevation) for an Imhof/Swisstopo-esque analytical relief image, rendered directly as a `RasterImage`, not through a value-mapped palette. `RasterImage.ToRgbBands()` splits any rendered colour image (a relief, a PNG-style composite, …) back into three single-band rasters, so it can be saved as a genuine 3-band true-colour `.ers` dataset instead of only a flat image file. |
 | `RgbCompositeRenderer` (`RasterField.Rendering`) | The inverse direction: renders three bands directly as an RGB `RasterImage` — no palette. Auto-stretches each band independently (its own 2nd–98th percentile, falling back to plain min/max then a unit range) unless told the data is already display-ready 0-255. A cell only renders transparent when *every* band is no-data there, so a pixel that's merely pure black in one channel isn't mistaken for missing data. |
@@ -357,7 +357,8 @@ made.Save("new.ers");
   distance (world units per screen pixel, from the georeference — correct for
   rotated images too) and an approximate map scale (`1 : N`, from the display's
   actual DPI where available).
-* **Fill no-data gaps** (*Raster ▸ Fill no-data gaps…*) — patches gaps with either
+* **Fill no-data gaps** (*Raster ▸ Fill no-data gaps…*) — adds a copy of the layer with the gaps
+  of the shown band patched, with either
   a fast nearest‑valid‑cell fill or GDAL‑style inverse‑distance‑weighted
   directional search with optional smoothing (see `RasterField.Rasters.NoDataFiller`
   above); only counts and fills gaps *inside* the data's convex hull, and every
@@ -373,17 +374,19 @@ made.Save("new.ers");
   brand-new, correctly re‑anchored dataset as a derived layer (save it with its card's `⤓`).
 * **Analysis ▸ Terrain / Hydrology** — **Slope**, **Aspect**, **Hillshade**, **Curvature** (General/Profile/Plan)
   from the loaded band, each added as a new derived layer (in memory until saved); **Flow
-  direction** and **Flow accumulation** (D8 hydrology); **Viewshed** (pick an observer cell,
+  direction** and **Flow accumulation** (D8 hydrology; these and the stream network first fill
+  depressions, natural closed basins included); **Viewshed** (pick an observer cell,
   eye/target height and an optional distance cap in a dialog, parallelised across CPU cores and
   cancellable while it runs); and **Swiss-style relief** — a
   multi-directional-hillshade-plus-aerial-perspective colour image, added (like the others) as a
   derived 3-band true-colour layer with a recipe (`RasterImage.ToRgbBands()`), saved with the
   layer card's ⤓. Each product gets a display that fits what it measures, not the selected
-  elevation palette: hillshade grey 0–255, slope Viridis from 0° to the 99th percentile, aspect
+  elevation palette: hillshade grey 0–255, slope (in degrees or percent) Viridis from 0 to the 99th percentile, aspect
   the cyclic hue wheel over 0–360°, curvature blue-white-red symmetric around 0, flow
   accumulation a blue ramp with low gamma; the unit (°, 0–255, cells) shows on the legend. If
   the active layer is itself a terrain product (e.g. the hillshade just made), the tools run on
-  the elevation layer it was derived from instead of on its brightness values.
+  the elevation layer it was derived from instead of on its brightness values. On longitude/latitude
+  grids the cell size is converted to metres at the middle of the raster.
 * **True-colour RGB composite** — a dataset with 3+ bands (e.g. that Swiss-style relief export,
   or any RGB imagery) shows a **True colour (RGB composite)** checkbox next to the Band
   selector, on by default for exactly-3-band data. It renders bands 1–3 directly as colour
@@ -404,7 +407,7 @@ made.Save("new.ers");
 * **Band math** (*Raster ▸ Band math…*) — type an expression over the current
   dataset's bands (`b1`, `b2`, …) — e.g. an NDVI-style `(b1 - b2) / (b1 + b2)` —
   and get the result as a new derived layer.
-* **Mosaic rasters** (*Raster ▸ Mosaic rasters…*) — pick two or more `.ers` files,
+* **Mosaic rasters** (*Raster ▸ Mosaic rasters…*) — pick two or more `.ers` or GeoTIFF files,
   an output cell size and an overlap rule (first/last/average); the merged result
   becomes a new derived layer. Loading and row-parallel merging can both be cancelled.
 * **Change analysis** (*Analysis ▸ Compare / ΔZ & volume…*) — validates exact grid/CRS

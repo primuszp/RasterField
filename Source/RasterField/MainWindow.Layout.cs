@@ -1183,7 +1183,7 @@ namespace RasterField
             menu.Items.Add(Item(T("Bézier-patch subdivision…"), () => { Activate(); _ = BezierSubdivisionAsync(); }));
             menu.Items.Add(Item(T("Filter (convolution)…"), () => { Activate(); _ = FilterAsync(); }));
             menu.Items.Add(Item(T("Hillshade"), () => { Activate(); _ = ComputeTerrainAsync("hillshade", T("Hillshade")); }));
-            menu.Items.Add(Item(T("Slope"), () => { Activate(); _ = ComputeTerrainAsync("slope", T("Slope")); }));
+            menu.Items.Add(Item(T("Slope"), () => { Activate(); _ = ComputeSlopeAsync(); }));
             if (layer.Recipe != null)
                 menu.Items.Add(Item(T("Parameters / recompute…"), () => _ = EditRecipeAsync(layer)));
             menu.Items.Add(new Separator());

@@ -1047,18 +1047,29 @@ namespace RasterField
             if (choice == null) return;
 
             var raster = _view.Raster;
+            var source = _view.ActiveLayer!;
             await RunBusyAsync(T("Filling no-data gaps…"), T("Fill no-data gaps"), null, _ => choice.Value.Method == FillMethod.Nearest
                 ? NoDataFiller.FillNearest(raster)
                 : NoDataFiller.FillInverseDistanceWeighted(raster, choice.Value.MaxSearchDistance, choice.Value.SmoothingIterations), filled =>
             {
-                _view.Document.ReplaceBand(0, filled);
-                _view.RefreshFromDocument();
-                _legend.SetColorizer(_view.Colorizer, UnitLabel());
+                AddFilledLayer(source, filled);
 
                 // Every in-hull gap is now guaranteed filled (see NoDataFiller's remarks) — anything
                 // still no-data afterwards is, by construction, outside the data's footprint.
                 Flash(L.F("Filled all {0:N0} gap cell(s) within the data's footprint.", gaps));
             });
+        }
+
+        /// <summary>A copy of the layer with its shown band gap-filled; the original stays as it was.</summary>
+        private void AddFilledLayer(RasterLayer source, Raster filled)
+        {
+            var info = source.Document.Header.RasterInfo;
+            var bands = source.Document.Bands.ToArray();
+            bands[source.ActiveBand] = filled;
+            var layer = AddDerivedRasterLayer(BuildDerivedDocument(source.Document, info.CellType, info.NullCellValue, bands, info.Bands.ToArray()),
+                source.Name + "_filled", L.F("{0} of {1}", T("Fill no-data gaps"), source.Name));
+            _view.SetActiveBand(source.ActiveBand);
+            _view.CopyDisplaySettings(source, layer);
         }
 
         private async Task<(FillMethod Method, int MaxSearchDistance, int SmoothingIterations)?> ShowFillNoDataDialogAsync(long gapCount)
@@ -1216,6 +1227,27 @@ namespace RasterField
             await CreateDerivedAsync(new LayerRecipe(operation, _view.ActiveLayer!), busyText ?? L.F("Computing {0}…", toolName));
         }
 
+        private async Task ComputeSlopeAsync()
+        {
+            UseElevationSourceForTerrain();
+            if (await TryGetLoadedRasterAsync(T("Slope")) == null) return;
+            if (await AskSlopeRecipeAsync(_view.ActiveLayer!, null) is { } recipe)
+                await CreateDerivedAsync(recipe, L.F("Computing {0}…", T("Slope")));
+        }
+
+        private async Task<LayerRecipe?> AskSlopeRecipeAsync(RasterLayer src, LayerRecipe? initial)
+        {
+            var unitBox = new ComboBox
+            {
+                ItemsSource = new[] { T("Degrees (°)"), T("Percent (%)") },
+                SelectedIndex = initial?.Get("units", "") == nameof(SlopeUnits.Percent) ? 1 : 0,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            return await Dialogs.ShowAsync<LayerRecipe?>(this, T("Slope"), Dialogs.Captioned(T("Unit"), unitBox), Dialogs.Primary(T("Compute")),
+                () => new LayerRecipe("slope", src, new Dictionary<string, string> { ["units"] = (unitBox.SelectedIndex == 1 ? SlopeUnits.Percent : SlopeUnits.Degrees).ToString() }),
+                null, width: 320);
+        }
+
         // ---- curvature -------------------------------------------------------------
 
         private async Task ComputeCurvatureAsync()
@@ -1349,7 +1381,7 @@ namespace RasterField
                 foreach (string path in paths)
                 {
                     token.ThrowIfCancellationRequested();
-                    try { loaded.Add(ErsDocument.Load(path)); }
+                    try { loaded.Add(IsGeoTiff(path) ? GeoTiffDataset.Open(path, loadAll: true).Document : ErsDocument.Load(path)); }
                     catch (Exception ex) { throw new InvalidOperationException(L.F("Could not load one of the selected files: {0}", ex.Message), ex); }
                 }
                 return loaded;

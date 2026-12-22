@@ -51,7 +51,7 @@ namespace RasterField
                 var band = src.Raster ?? (doc.Bands.Count > 0 ? doc.Bands[Math.Min(src.ActiveBand, doc.Bands.Count - 1)] : null);
                 return band ?? throw new InvalidOperationException(L.F("“{0}” is a streaming (large) dataset — clip a smaller region first.", src.Name));
             }
-            var (cellX, cellY) = doc.GeoReference.CellSize;
+            var (cellX, cellY) = doc.GroundCellSize;
 
             switch (op)
             {
@@ -150,7 +150,7 @@ namespace RasterField
                     var geo = doc.GeoReference;
                     var segments = await Task.Run(() =>
                     {
-                        var dir = HydrologyAnalysis.FlowDirection(raster, cellX, cellY);
+                        var dir = HydrologyAnalysis.FlowDirection(HydrologyAnalysis.FillDepressions(raster, cancellationToken), cellX, cellY);
                         var acc = HydrologyAnalysis.FlowAccumulation(dir);
                         return StreamNetwork.Extract(dir, acc, geo, threshold);
                     }, cancellationToken);
@@ -165,21 +165,23 @@ namespace RasterField
                     }
                     int maxOrder = segments.Count > 0 ? segments.Max(s => s.Order) : 0;
                     return new RecipeResult(null, erv, widths, null, L.F("{0} · streams ≥{1:g6}", src.Name, threshold),
-                        L.F("Stream network of {0} · D8 · threshold {1:g6} cells · Strahler 1–{2}", src.Name, threshold, maxOrder), Color.FromRgb(0x1E, 0x7F, 0xFF));
+                        L.F("Stream network of {0} · D8, depressions filled · threshold {1:g6} cells · Strahler 1–{2}", src.Name, threshold, maxOrder), Color.FromRgb(0x1E, 0x7F, 0xFF));
                 }
 
                 case "slope": case "aspect": case "hillshade": case "flowdir": case "flowacc": case "curvature":
                 {
                     var raster = Band();
                     var type = Enum.TryParse<CurvatureType>(recipe.Get("type", "General"), out var t) ? t : CurvatureType.General;
+                    var slopeUnits = recipe.Get("units", "") == nameof(SlopeUnits.Percent) ? SlopeUnits.Percent : SlopeUnits.Degrees;
+                    Raster Flow() => HydrologyAnalysis.FlowDirection(HydrologyAnalysis.FillDepressions(raster, cancellationToken), cellX, cellY);
                     Raster result = await Task.Run(() => op switch
                     {
-                        "slope" => TerrainAnalysis.Slope(raster, cellX, cellY),
+                        "slope" => TerrainAnalysis.Slope(raster, cellX, cellY, slopeUnits),
                         "aspect" => TerrainAnalysis.Aspect(raster, cellX, cellY),
                         "hillshade" => TerrainAnalysis.Hillshade(raster, cellX, cellY),
                         "curvature" => TerrainAnalysis.Curvature(raster, cellX, cellY, type),
-                        "flowdir" => HydrologyAnalysis.FlowDirection(raster, cellX, cellY),
-                        _ => HydrologyAnalysis.FlowAccumulation(HydrologyAnalysis.FlowDirection(raster, cellX, cellY)),
+                        "flowdir" => Flow(),
+                        _ => HydrologyAnalysis.FlowAccumulation(Flow()),
                     }, cancellationToken);
                     string label = op switch
                     {
@@ -187,9 +189,10 @@ namespace RasterField
                         "curvature" => L.F("{0} curvature", T(type.ToString())),
                         "flowdir" => T("Flow direction"), _ => T("Flow accumulation"),
                     };
-                    // The unit ends up in the legend: slope/aspect in degrees, hillshade as 0–255 illumination.
+                    // The unit ends up in the legend: aspect in degrees, hillshade as 0–255 illumination.
                     string? units = op switch
                     {
+                        "slope" when slopeUnits == SlopeUnits.Percent => "%",
                         "slope" or "aspect" => "°",
                         "hillshade" => "0–255",
                         "flowacc" => T("cells"),
@@ -241,7 +244,7 @@ namespace RasterField
 
         private Task RunRecipeAsync(LayerRecipe recipe, string busyText, Action<RecipeResult> done) =>
             RunBusyAsync(busyText, T("Operation failed"), T("Operation cancelled."), token => ComputeRecipeAsync(recipe, token),
-                r => { done(r); return Task.CompletedTask; }, cancellable: recipe.Operation is "bezier" or "filter");
+                r => { done(r); return Task.CompletedTask; }, cancellable: recipe.Operation is "bezier" or "filter" or "flowdir" or "flowacc" or "streams");
 
         private object AddRecipeResult(LayerRecipe recipe, RecipeResult r)
         {
@@ -328,6 +331,7 @@ namespace RasterField
                 "bezier" => await AskBezierRecipeAsync(src, recipe),
                 "contours" => await AskContourRecipeAsync(src, recipe),
                 "streams" => await AskStreamRecipeAsync(src, recipe),
+                "slope" => await AskSlopeRecipeAsync(src, recipe),
                 "zone" => await AskZoneRecipeAsync(recipe),
                 "road-curve" => await AskRoadCurveRecipeAsync(recipe),
                 "filter" => await ShowFilterDialogAsync(src, recipe),
@@ -362,8 +366,9 @@ namespace RasterField
             string? newName = before != null && old!.Source is RasterLayer source &&
                 layer.Name == $"{source.Name} · {before.Label()}" ? name : null;
             _view.ReplaceLayerDocument(layer, document, lineage, updated, newName);
-            if (before != null && after != null &&
-                (before.Kind != after.Kind || before.KeepsValues != after.KeepsValues))
+            if ((before != null && after != null &&
+                (before.Kind != after.Kind || before.KeepsValues != after.KeepsValues)) ||
+                (updated.Operation == "slope" && old?.Get("units", "Degrees") != updated.Get("units", "Degrees")))
             {
                 ApplyDerivedStyle(layer, updated);
             }

@@ -91,6 +91,10 @@ namespace RasterField.ErMapper
             return false;
         }
 
+        /// <summary><see langword="true"/> when the projection name stands for longitude/latitude in degrees.</summary>
+        public static bool IsGeographic(string? projection) =>
+            TryGetEpsg(projection, null, out int epsg) && DatumGeographic.ContainsValue(epsg);
+
         /// <summary>Nullable form of <see cref="TryGetEpsg"/>.</summary>
         public static int? GetEpsg(string? projection, string? datum) =>
             TryGetEpsg(projection, datum, out int e) ? e : (int?)null;

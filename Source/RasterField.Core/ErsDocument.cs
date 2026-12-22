@@ -285,6 +285,24 @@ namespace RasterField
             _bands[index] = band;
         }
 
+        /// <summary>
+        /// Cell size for slopes and distances on the ground: in metres for longitude/latitude grids (WGS84 degree lengths
+        /// at the middle of the raster), otherwise the georeference's own cell size.
+        /// </summary>
+        // shortcut: one latitude for the whole raster (about 1 % east-west error per degree of height at 47°), use a scale per row for larger areas.
+        public (double X, double Y) GroundCellSize
+        {
+            get
+            {
+                var (x, y) = GeoReference.CellSize;
+                if (!Header.CoordinateSpace.IsGeographic) return (x, y);
+                var info = Header.RasterInfo;
+                double lat = GeoReference.PixelToWorld(info.NrOfCellsPerLine / 2.0, info.NrOfLines / 2.0).Y * Math.PI / 180;
+                return (x * (111412.84 * Math.Cos(lat) - 93.5 * Math.Cos(3 * lat)),
+                    y * (111132.92 - 559.82 * Math.Cos(2 * lat) + 1.175 * Math.Cos(4 * lat)));
+            }
+        }
+
         // ---- clipping / subsetting -----------------------------------------------------
 
         /// <summary>
@@ -561,7 +579,7 @@ namespace RasterField
                 },
             };
 
-            return Create(header, new[] { merged });
+            return Create(header, new[] { merged }, geo, first.CoordinateReferenceWkt);
         }
 
         /// <summary>Writes just the <c>.ers</c> header text.</summary>

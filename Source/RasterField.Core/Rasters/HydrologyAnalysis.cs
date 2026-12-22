@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Threading;
 
 namespace RasterField.Rasters
 {
@@ -22,6 +24,59 @@ namespace RasterField.Rasters
     /// </remarks>
     public static class HydrologyAnalysis
     {
+        /// <summary>
+        /// Raises every depression to its spill level, and flats by the smallest possible step towards their outlet, so
+        /// that each cell drains to the raster's edge or to a no-data cell (priority flood with an epsilon gradient:
+        /// Barnes, Lehman &amp; Mulla, "Priority-flood", Computers &amp; Geosciences 62, 2014). Without it
+        /// <see cref="FlowDirection"/> stops at every small pit. Real closed basins are filled too.
+        /// </summary>
+        public static Raster FillDepressions(Raster elevation, CancellationToken cancellationToken = default)
+        {
+            if (elevation == null) throw new ArgumentNullException(nameof(elevation));
+            int w = elevation.Width, h = elevation.Height;
+            var output = new Raster(w, h, (float[])elevation.Samples.Clone(), elevation.NoDataValue);
+            float[] z = output.Samples;
+            var done = new bool[z.Length];
+            var open = new StableHeap<int>();
+            var raised = new Queue<int>(); // cells of the depression being filled need no sorting
+
+            for (int i = 0; i < z.Length; i++)
+            {
+                if (elevation.IsNoData(z[i])) { done[i] = true; continue; }
+                int x = i % w, y = i / w;
+                bool outlet = x == 0 || y == 0 || x == w - 1 || y == h - 1;
+                for (int d = 0; d < 8 && !outlet; d++)
+                    outlet = elevation.IsNoData(z[(y + D8FlowGraph.Directions[d].Dy) * w + x + D8FlowGraph.Directions[d].Dx]);
+                if (outlet) { done[i] = true; open.Push(i, z[i]); }
+            }
+
+            for (int step = 0; raised.Count > 0 || open.Count > 0; step++)
+            {
+                if ((step & 0xFFFF) == 0) cancellationToken.ThrowIfCancellationRequested();
+                int cell = raised.Count > 0 ? raised.Dequeue() : open.Pop();
+                float above = NextUp(z[cell]);
+                foreach (var (_, dx, dy) in D8FlowGraph.Directions)
+                {
+                    int x = cell % w + dx, y = cell / w + dy;
+                    if ((uint)x >= (uint)w || (uint)y >= (uint)h) continue;
+                    int next = y * w + x;
+                    if (done[next]) continue;
+                    done[next] = true;
+                    if (z[next] < above) { z[next] = above; raised.Enqueue(next); }
+                    else open.Push(next, z[next]);
+                }
+            }
+            return output;
+        }
+
+        // MathF.BitIncrement is missing from netstandard2.0.
+        private static float NextUp(float value)
+        {
+            if (value == 0) return float.Epsilon;
+            int bits = BitConverter.ToInt32(BitConverter.GetBytes(value), 0);
+            return BitConverter.ToSingle(BitConverter.GetBytes(value > 0 ? bits + 1 : bits - 1), 0);
+        }
+
         /// <summary>
         /// Computes the D8 flow direction for every cell: the code (see the type remarks) of the
         /// neighbour with the steepest downhill slope. No-data elevation cells remain no-data.

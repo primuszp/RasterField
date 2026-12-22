@@ -1390,20 +1390,6 @@ namespace RasterField
             RebuildLayerBitmap(layer);
         }
 
-        /// <summary>
-        /// Re-reads the active layer's displayed band from its document (e.g. after
-        /// <see cref="ErsDocument.ReplaceBand"/> — a gap fill) and re-renders, without disturbing
-        /// the current pan/zoom. Only meaningful when the layer is fully loaded (not streaming).
-        /// </summary>
-        public void RefreshFromDocument()
-        {
-            var layer = ActiveLayer;
-            if (layer == null) return;
-            layer.Raster = layer.Document.Band;
-            if (layer.Raster == null || layer.Colorizer == null) return;
-            RebuildLayerBitmap(layer);
-        }
-
         /// <summary>The active layer's currently displayed pixels, colourised (or RGB-composited), as a plain image.</summary>
         public RasterImage? RenderToImage()
         {

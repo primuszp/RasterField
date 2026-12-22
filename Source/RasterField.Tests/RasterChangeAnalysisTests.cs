@@ -37,8 +37,8 @@ namespace RasterField.Tests
             Assert.Equal(6, result.CellArea, 8);
             Assert.Equal(12, result.ThresholdArea, 8);
             Assert.Equal(12, result.CutVolume, 8);
-            Assert.Equal(24, result.FillVolume, 8);
-            Assert.Equal(12, result.NetVolume, 8);
+            Assert.Equal(18, result.FillVolume, 8); // the +1 cell stays below the threshold
+            Assert.Equal(6, result.NetVolume, 8);
         }
 
         [Fact]
@@ -164,6 +164,27 @@ namespace RasterField.Tests
             {
                 if (File.Exists(path)) File.Delete(path);
             }
+        }
+
+        [Fact]
+        public void Large_or_small_geotiff_loads_fully_for_a_mosaic_and_degrees_become_metres()
+        {
+            string path = Path.Combine(Path.GetTempPath(), $"rf-geo-{Guid.NewGuid():N}.tif");
+            try
+            {
+                var header = ErsDocument.Create(new Raster(2, 2, FlatTens), 19, 47, 0.001, 0.001, projection: "EPSG:4258").Header;
+                GeoTiffDataset.Save(ErsDocument.Create(header, new[] { new Raster(2, 2, FlatTens) }, new RasterGeoReference(2, 2, 19, 0.001, 0, 47, 0, -0.001)), path);
+                var (doc, source) = GeoTiffDataset.Open(path, loadAll: true);
+                Assert.Null(source);
+                Assert.True(doc.Header.CoordinateSpace.IsGeographic);
+                Assert.Equal(76.06, doc.GroundCellSize.X, 1);
+                Assert.Equal(111.17, doc.GroundCellSize.Y, 1);
+
+                var mosaic = ErsDocument.Mosaic(new[] { doc, doc }, 0.001, 0.001);
+                Assert.Equal(10f, mosaic.Band![0, 0]);
+                Assert.True(mosaic.Header.CoordinateSpace.IsGeographic);
+            }
+            finally { File.Delete(path); }
         }
 
         [Fact]

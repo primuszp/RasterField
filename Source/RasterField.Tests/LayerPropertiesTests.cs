@@ -270,4 +270,23 @@ public sealed class LayerPropertiesTests
         }
     }, CancellationToken.None);
 
+    [Fact]
+    public Task Gap_fill_adds_a_copy_with_the_shown_band_filled() => _session.Dispatch(() =>
+    {
+        using var window = new MainWindow();
+        var view = Field<RasterView>(window, "_view");
+        var bands = new[] { new Raster(3, 1, new float[] { 1, 1, 1 }), new Raster(3, 1, new float[] { 5, float.NaN, 5 }) };
+        var source = view.AddLayer(ErsDocument.Create(ErsDocument.Create(bands[0], 0, 2, 1, 1).Header, bands), "two bands");
+        view.SetActiveBand(1);
+        typeof(MainWindow).GetMethod("AddFilledLayer", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(window, new object[] { source, NoDataFiller.FillNearest(source.Raster!) });
+
+        var filled = view.ActiveLayer!;
+        Assert.NotSame(source, filled);
+        Assert.Equal(1, filled.ActiveBand);
+        Assert.True(filled.IsUnsaved);
+        Assert.Equal(new float[] { 1, 1, 1 }, filled.Document.Bands[0].Samples);
+        Assert.Equal(new float[] { 5, 5, 5 }, filled.Raster!.Samples);
+        Assert.True(float.IsNaN(source.Document.Bands[1].Samples[1]));
+    }, CancellationToken.None);
 }

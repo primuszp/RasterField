@@ -51,7 +51,7 @@ namespace RasterField.Rasters
             double step = surface.CellScale;
             double numericalLength = 1e-9 * Math.Max(1, maximumLength);
             var start = new RouteNode(startX, startY, 0, 0, null, null, 0);
-            var frontier = new RouteHeap();
+            var frontier = new StableHeap<RouteNode>();
             frontier.Push(start, distance);
             var visited = new Dictionary<(long X, long Y, long S, int Heading), double>();
             int stored = 1;
@@ -237,46 +237,6 @@ namespace RasterField.Rasters
             public RouteNode? Parent { get; }
             public SegmentCheck? Edge { get; }
             public double TurnCost { get; }
-        }
-
-        // Stable binary heap keeps Core portable to netstandard2.0.
-        private sealed class RouteHeap
-        {
-            private readonly List<(RouteNode Node, double Priority, long Sequence)> _items = new List<(RouteNode, double, long)>();
-            private long _sequence;
-            public int Count => _items.Count;
-            public void Push(RouteNode node, double priority)
-            {
-                var item = (Node: node, Priority: priority, Sequence: _sequence++);
-                int index = _items.Count;
-                _items.Add(item);
-                while (index > 0)
-                {
-                    int parent = (index - 1) / 2;
-                    if (!Before(item, _items[parent])) break;
-                    _items[index] = _items[parent]; index = parent;
-                }
-                _items[index] = item;
-            }
-            public RouteNode Pop()
-            {
-                var result = _items[0].Node;
-                var last = _items[_items.Count - 1];
-                _items.RemoveAt(_items.Count - 1);
-                if (_items.Count == 0) return result;
-                int index = 0;
-                while (2 * index + 1 < _items.Count)
-                {
-                    int child = 2 * index + 1;
-                    if (child + 1 < _items.Count && Before(_items[child + 1], _items[child])) child++;
-                    if (!Before(_items[child], last)) break;
-                    _items[index] = _items[child]; index = child;
-                }
-                _items[index] = last;
-                return result;
-            }
-            private static bool Before((RouteNode Node, double Priority, long Sequence) a, (RouteNode Node, double Priority, long Sequence) b) =>
-                a.Priority < b.Priority || (a.Priority == b.Priority && a.Sequence < b.Sequence);
         }
     }
 }

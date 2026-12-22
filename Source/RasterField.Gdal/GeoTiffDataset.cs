@@ -16,7 +16,8 @@ namespace RasterField.Gdal
             @"(?:AUTHORITY|ID)\s*\[\s*""EPSG""\s*,\s*""?(\d+)""?",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-        public static (ErsDocument Document, GdalRasterSource? Source) Open(string path)
+        /// <summary>Opens a GeoTIFF; a large one stays on disk behind the returned source unless <paramref name="loadAll"/> is set.</summary>
+        public static (ErsDocument Document, GdalRasterSource? Source) Open(string path, bool loadAll = false)
         {
             var source = new GdalRasterSource(path);
             try
@@ -38,7 +39,7 @@ namespace RasterField.Gdal
                     {
                         Projection = projection,
                         Datum = projection == "RAW" ? "RAW" : null,
-                        CoordinateType = projection == "EPSG:4326" ? ErsCoordinateType.Ll : projection == "RAW" ? ErsCoordinateType.Raw : ErsCoordinateType.En,
+                        CoordinateType = (source.ProjectionWkt ?? "").StartsWith("GEOG", StringComparison.OrdinalIgnoreCase) ? ErsCoordinateType.Ll : projection == "RAW" ? ErsCoordinateType.Raw : ErsCoordinateType.En,
                         Rotation = new Angle(rotation),
                     },
                     RasterInfo = new RasterInfo
@@ -57,7 +58,7 @@ namespace RasterField.Gdal
                 for (int band = 0; band < source.BandCount; band++)
                     header.RasterInfo.Bands.Add(new BandInfo { Value = $"Band {band + 1}", Units = source.GetBandUnit(band) });
 
-                if ((long)source.Width * source.Height <= ErsDocument.LargeDatasetCellThreshold)
+                if (loadAll || (long)source.Width * source.Height <= ErsDocument.LargeDatasetCellThreshold)
                 {
                     var bands = new List<Raster>(source.BandCount);
                     for (int band = 0; band < source.BandCount; band++)

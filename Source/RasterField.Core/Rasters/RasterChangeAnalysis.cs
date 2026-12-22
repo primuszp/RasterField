@@ -155,6 +155,7 @@ namespace RasterField.Rasters
         /// <summary>
         /// Computes <c>second - first</c>. When <paramref name="polygon"/> is supplied, cells
         /// outside it are left no-data and do not contribute to statistics or volumes.
+        /// Changes up to <paramref name="absoluteThreshold"/> are taken as survey noise and left out of the volumes.
         /// Cut and fill are returned as positive magnitudes; net volume is fill minus cut.
         /// </summary>
         public static RasterChangeResult Compute(Raster first, Raster second, RasterGeoReference geoReference,
@@ -305,7 +306,8 @@ namespace RasterField.Rasters
             public void Add(double value, double threshold, double cellArea)
             {
                 Statistics.Add(value);
-                if (Math.Abs(value) > threshold) ThresholdCount++;
+                if (!(Math.Abs(value) > threshold)) return;
+                ThresholdCount++;
                 if (value < 0) CutVolume += -value * cellArea;
                 else FillVolume += value * cellArea;
             }

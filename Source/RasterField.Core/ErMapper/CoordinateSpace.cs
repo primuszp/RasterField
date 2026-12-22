@@ -58,6 +58,12 @@ namespace RasterField.ErMapper
         /// <summary>Best-effort EPSG lookup; see <see cref="EpsgCode"/>.</summary>
         public bool TryGetEpsg(out int epsg) => ProjectionRegistry.TryGetEpsg(Projection, Datum, out epsg);
 
+        /// <summary><see langword="true"/> when the coordinates are longitude/latitude in degrees.</summary>
+        public bool IsGeographic =>
+            CoordinateType == ErsCoordinateType.Ll ||
+            Units?.Trim().ToUpperInvariant() is "DEGREES" or "DEGREE" or "DEG" ||
+            ProjectionRegistry.IsGeographic(Projection);
+
         /// <summary><see langword="true"/> for a raw / unprojected coordinate space.</summary>
         public bool IsRaw =>
             CoordinateType == ErsCoordinateType.Raw ||
