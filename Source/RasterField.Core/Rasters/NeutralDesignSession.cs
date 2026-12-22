@@ -196,6 +196,30 @@ namespace RasterField.Rasters
                 profile, valid, maximum, turn, warnings);
         }
 
+        /// <summary>
+        /// Follows <paramref name="first"/> ahead at the fixed grade, always along the smallest turn, without
+        /// changing the trial. Stops before the first segment that would need a conscious decision (any
+        /// warning or incomplete terrain), so every returned point can be accepted in order.
+        /// </summary>
+        public IReadOnlyList<NeutralCandidate> Guide(NeutralCandidate first, double maximumLength, CancellationToken token = default)
+        {
+            var ahead = new NeutralDesignSession(Surface, _vertices[0].X, _vertices[0].Y, GradePercent, Step, TerrainDeviationThreshold);
+            ahead._vertices.Clear(); ahead._vertices.AddRange(_vertices);
+            ahead._segments.AddRange(_segments);
+            var points = new List<NeutralCandidate>();
+            NeutralCandidate? next = first;
+            while (next.HasValue && ahead.Accept(ahead.Assess(next.Value, token)))
+            {
+                points.Add(next.Value);
+                if ((points.Count + 1) * Step > maximumLength) break;
+                double heading = next.Value.Heading;
+                next = null;
+                foreach (var c in NeutralCandidateSolver.Find(Surface, ahead.End.X, ahead.End.Y, Step, ahead.NextElevation, token, coarse: true).Candidates)
+                    if (!next.HasValue || NeutralCandidateSolver.AngleDistance(c.Heading, heading) < NeutralCandidateSolver.AngleDistance(next.Value.Heading, heading)) next = c;
+            }
+            return points;
+        }
+
         /// <summary>Commits only a valid preview from this exact session revision.</summary>
         public bool Accept(NeutralSegmentAssessment assessment, bool acceptWarnings = false)
         {
@@ -229,6 +253,21 @@ namespace RasterField.Rasters
             _segments.Add(segment);
             Revision++;
             return true;
+        }
+
+        /// <summary>The same line walked from its end, so the next segment grows at the old start. Undone segments are not carried over.</summary>
+        public NeutralDesignSession Reversed()
+        {
+            var result = new NeutralDesignSession(Surface, End.X, End.Y, 0 - GradePercent, Step, TerrainDeviationThreshold);
+            double length = End.Distance;
+            result._vertices.Clear();
+            for (int i = _vertices.Count - 1; i >= 0; i--)
+                result._vertices.Add(new NeutralDesignVertex(_vertices[i].X, _vertices[i].Y, _vertices[i].Elevation, length - _vertices[i].Distance));
+            for (int i = _segments.Count - 1; i >= 0; i--)
+                result._segments.Add(new NeutralSegmentAssessment(result, result.Revision, result._vertices[_segments.Count - i],
+                    _segments[i].Profile.Reverse().Select(p => new ProfileSample(length - p.Distance, p.X, p.Y, p.Value)).ToList(), true,
+                    _segments[i].MaximumDeviation, i + 1 < _segments.Count ? -_segments[i + 1].TurnDegrees : 0, _segments[i].Warnings));
+            return result;
         }
 
         /// <summary>Combined actual terrain profile without duplicate segment junctions.</summary>

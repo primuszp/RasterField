@@ -453,7 +453,10 @@ namespace RasterField
         {
             ArgumentNullException.ThrowIfNull(document);
             RecordUndo("Add vector layer");
-            var layer = new VectorLayer(document, name);
+            // Lists show only the name, so a second layer of the same name gets a number.
+            string unique = name;
+            for (int n = 2; _vectorLayers.Exists(l => l.Name == unique); n++) unique = $"{name} ({n})";
+            var layer = new VectorLayer(document, unique);
             _vectorLayers.Add(layer);
             _drawOrder.Add(layer);
             EnsureFrame(null);
@@ -1110,10 +1113,11 @@ namespace RasterField
 
         /// <summary>Replaces a vector layer's content in place (a recomputed derived layer).</summary>
         public void ReplaceVectorDocument(VectorLayer layer, ErvDocument document, IReadOnlyList<double>? widths, IReadOnlyList<string?>? labels,
-            string? lineage = null, LayerRecipe? recipe = null)
+            string? lineage = null, LayerRecipe? recipe = null, string? name = null)
         {
             ArgumentNullException.ThrowIfNull(layer);
             RecordUndo("Recompute layer");
+            if (name != null) layer.Name = name;
             layer.ReplaceDocument(document, widths, labels);
             if (lineage != null) layer.Lineage = lineage;
             if (recipe != null) layer.Recipe = recipe;
@@ -1438,6 +1442,19 @@ namespace RasterField
             _offsetY = (vh - contentH * _scale) / 2.0;
             _needsFit = false;
             RaiseViewChanged();
+        }
+
+        /// <summary>Fits every visible layer, raster and vector, into the view.</summary>
+        public void ZoomToAll()
+        {
+            var active = ActiveLayer;
+            var extents = _layers.Where(l => l.IsVisible && !l.IsFrame).Select(l => l.Document.GeoReference.WorldBounds())
+                .Concat(_vectorLayers.Where(v => v.IsVisible).Select(v => v.Extent()).OfType<(double MinX, double MinY, double MaxX, double MaxY)>())
+                .ToList();
+            if (active == null || !active.Document.GeoReference.IsInvertible || extents.Count == 0 || (extents.Count == 1 && active.IsVisible && !active.IsFrame))
+                ZoomToFit();
+            else
+                ZoomToWorld(extents.Min(e => e.MinX), extents.Min(e => e.MinY), extents.Max(e => e.MaxX), extents.Max(e => e.MaxY));
         }
 
         public void ZoomBy(double factor) => ZoomAt(new Point(Bounds.Width / 2, Bounds.Height / 2), factor);
@@ -1786,7 +1803,7 @@ namespace RasterField
             if ((_path.Count > 0 || _profileHoverWorld.HasValue) && activeInvertible)
                 DrawPath(context, active);
 
-            if (activeInvertible) DrawNeutralDesign(context, active);
+            if (activeInvertible) { DrawNeutralDesign(context, active); DrawNeutralHandles(context, active); }
 
             if (comparisonValid)
                 DrawComparisonOverlay(context);
@@ -2137,8 +2154,7 @@ namespace RasterField
 
         private void DrawSelectionLabel(DrawingContext context, Rect rect)
         {
-            int w = Math.Max(0, (int)Math.Round(rect.Width / _scale));
-            int h = Math.Max(0, (int)Math.Round(rect.Height / _scale));
+            var (w, h) = CurrentSelection is { } selection ? (selection.Width, selection.Height) : (0, 0);
             string label = $"{w} × {h} px";
 
             if (Document != null)
@@ -2151,13 +2167,16 @@ namespace RasterField
             var text = new FormattedText(label, System.Globalization.CultureInfo.InvariantCulture,
                 FlowDirection.LeftToRight, Typeface.Default, 11, Brushes.Black);
 
-            double lx = rect.Left, ly = rect.Top - text.Height - 6;
+            double lx = KeepInView(rect.Left, text.Width), ly = rect.Top - text.Height - 6;
             if (ly < 0) ly = rect.Bottom + 6;
 
             context.FillRectangle(new SolidColorBrush(Color.FromArgb(235, 255, 210, 0)),
                 new Rect(lx - 2, ly - 1, text.Width + 4, text.Height + 2));
             context.DrawText(text, new Point(lx, ly));
         }
+
+        /// <summary>Shifts a map label's left edge so the whole label stays inside the view.</summary>
+        private double KeepInView(double left, double width) => Math.Max(4, Math.Min(left, Bounds.Width - width - 6));
 
         private void DrawPath(DrawingContext context, RasterLayer active)
         {
@@ -2211,12 +2230,12 @@ namespace RasterField
             if (pts.Count >= 2 && _pathTool != PathTool.NeutralLine)
             {
                 string unit = L.UnitName(active.Document.Header.CoordinateSpace.EffectiveUnits);
-                string label = FormatDistance(Measurement.Length(_path)) + " " + unit;
+                string label = FormatDistance(_pathTool == PathTool.Zone && _path.Count >= 3 ? Measurement.Perimeter(_path) : Measurement.Length(_path)) + " " + unit;
                 if (polygon && _path.Count >= 3)
                     label += "   ·   " + FormatDistance(Measurement.Area(_path)) + " " + unit + "²";
                 var text = new FormattedText(label, System.Globalization.CultureInfo.InvariantCulture,
                     FlowDirection.LeftToRight, Typeface.Default, 11, Brushes.Black);
-                Point at = new Point(pts[pts.Count - 1].X + 10, pts[pts.Count - 1].Y - text.Height - 6);
+                Point at = new Point(KeepInView(pts[pts.Count - 1].X + 10, text.Width), pts[pts.Count - 1].Y - text.Height - 6);
                 context.FillRectangle(new SolidColorBrush(color, 0.92), new Rect(at.X - 3, at.Y - 1, text.Width + 6, text.Height + 2), 3);
                 context.DrawText(text, at);
             }
@@ -2298,10 +2317,10 @@ namespace RasterField
             _selX0 = x0; _selX1 = x1; _selY0 = y0; _selY1 = y1;
         }
 
-        private static string FormatDistance(double metersPerPixel) =>
-            metersPerPixel >= 1
-                ? metersPerPixel.ToString("0.##", System.Globalization.CultureInfo.CurrentCulture)
-                : metersPerPixel.ToString("0.####", System.Globalization.CultureInfo.CurrentCulture);
+        private static string FormatDistance(double distance) =>
+            distance >= 1
+                ? distance.ToString("#,0.##", System.Globalization.CultureInfo.CurrentCulture)
+                : distance.ToString("0.####", System.Globalization.CultureInfo.CurrentCulture);
 
         private void DrawGrid(DrawingContext context, RasterLayer active)
         {
@@ -2370,6 +2389,12 @@ namespace RasterField
                 e.Pointer.Capture(this);
                 RaiseSelectionChanged();
                 InvalidateVisual();
+                return;
+            }
+
+            if (_pathTool is PathTool.NeutralLine or PathTool.None && p.Properties.IsLeftButtonPressed && PressNeutralHandle(p.Position))
+            {
+                e.Handled = true;
                 return;
             }
 
@@ -2629,7 +2654,7 @@ namespace RasterField
             {
                 case Key.OemPlus or Key.Add: ZoomBy(1.2); break;
                 case Key.OemMinus or Key.Subtract: ZoomBy(1.0 / 1.2); break;
-                case Key.D0 or Key.F: ZoomToFit(); break;
+                case Key.D0 or Key.F: ZoomToAll(); break;
                 case Key.Left: _offsetX += step; RaiseViewChanged(); break;
                 case Key.Right: _offsetX -= step; RaiseViewChanged(); break;
                 case Key.Up: _offsetY += step; RaiseViewChanged(); break;

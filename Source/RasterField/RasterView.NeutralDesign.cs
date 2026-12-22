@@ -35,6 +35,47 @@ namespace RasterField
             InvalidateVisual();
         }
 
+        private IReadOnlyList<IReadOnlyList<NeutralCandidate>> _designGuides = Array.Empty<IReadOnlyList<NeutralCandidate>>();
+        private int _designAhead = 1;
+        /// <summary>The neutral lines ahead, one per candidate, and how many segments of the selected one a click accepts.</summary>
+        public void SetNeutralDesignGuides(IReadOnlyList<IReadOnlyList<NeutralCandidate>> guides, int ahead)
+        { _designGuides = guides; _designAhead = ahead; InvalidateVisual(); }
+
+        private IReadOnlyList<(double X, double Y)> _neutralHandles = Array.Empty<(double, double)>();
+        /// <summary>Grab points at line ends; for a working line the second one is the end that is growing.</summary>
+        public void SetNeutralHandles(IReadOnlyList<(double X, double Y)> handles) { _neutralHandles = handles; InvalidateVisual(); }
+        /// <summary>A line end was clicked; the position is the exact end, not the pointer.</summary>
+        public event EventHandler<RasterReadoutEventArgs>? NeutralHandlePressed;
+
+        private bool PressNeutralHandle(Point screen)
+        {
+            if (ActiveLayer is not { } active || !active.Document.GeoReference.IsInvertible) return false;
+            for (int i = 0; i < _neutralHandles.Count; i++)
+            {
+                // Clicks around the growing end choose the next direction.
+                if (NeutralDesignActive && _designPath.Count > 0 && i == 1) continue;
+                var offset = WorldToScreen(active, _neutralHandles[i].X, _neutralHandles[i].Y) - screen;
+                if (offset.X * offset.X + offset.Y * offset.Y > 12 * 12) continue;
+                NeutralHandlePressed?.Invoke(this, new RasterReadoutEventArgs { WorldX = _neutralHandles[i].X, WorldY = _neutralHandles[i].Y });
+                return true;
+            }
+            return false;
+        }
+
+        private void DrawNeutralHandles(DrawingContext context, RasterLayer active)
+        {
+            for (int i = 0; i < _neutralHandles.Count; i++)
+            {
+                var p = WorldToScreen(active, _neutralHandles[i].X, _neutralHandles[i].Y);
+                bool growing = _designPath.Count > 0 && i == 1 && NeutralDesignActive;
+                context.DrawEllipse(growing ? Brushes.LimeGreen : Brushes.White, new Pen(growing ? Brushes.White : Brushes.Teal, 2.5), p, 8, 8);
+                if (growing) continue;
+                var plus = new Pen(Brushes.Teal, 2);
+                context.DrawLine(plus, p - new Vector(4, 0), p + new Vector(4, 0));
+                context.DrawLine(plus, p - new Vector(0, 4), p + new Vector(0, 4));
+            }
+        }
+
         private void DrawNeutralDesign(DrawingContext context, RasterLayer active)
         {
             if (_designReviewSegment is { } review)
@@ -73,6 +114,18 @@ namespace RasterField
             var origin = WorldToScreen(active, end.X, end.Y);
             if (NeutralDesignActive && _designStep > 0)
             {
+                for (int g = 0; g < _designGuides.Count; g++)
+                {
+                    var from = origin;
+                    for (int i = 0; i < _designGuides[g].Count; i++)
+                    {
+                        var to = WorldToScreen(active, _designGuides[g][i].X, _designGuides[g][i].Y);
+                        bool taken = g == _designSelected && i < _designAhead;
+                        context.DrawLine(new Pen(new SolidColorBrush(Colors.Black, 0.4), taken ? 5 : 3.5), from, to);
+                        context.DrawLine(taken ? new Pen(Brushes.LimeGreen, 3) : new Pen(Brushes.White, 1.5, DashStyle.Dash), from, to);
+                        from = to;
+                    }
+                }
                 // Draw in world coordinates so rotated/non-square source pixels do not distort the circle.
                 var circle = new StreamGeometry();
                 using (var gc = circle.Open())

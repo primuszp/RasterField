@@ -139,7 +139,7 @@ namespace RasterField
                 new Cmd("_Stop comparison", () => { _view.StopComparison(); RefreshMenuChecks(); }));
 
             var view = new Cmd("_View").Add(
-                new Cmd("Zoom to _fit", () => _view.ZoomToFit(), Ctrl(Key.D0)),
+                new Cmd("Zoom to _fit", () => _view.ZoomToAll(), Ctrl(Key.D0)),
                 new Cmd("Zoom _in", () => _view.ZoomBy(1.25), Ctrl(Key.OemPlus)),
                 new Cmd("Zoom _out", () => _view.ZoomBy(0.8), Ctrl(Key.OemMinus)),
                 new Cmd("_Go to coordinate…", () => _ = GoToCoordinateAsync()),
@@ -151,7 +151,8 @@ namespace RasterField
                 null,
                 new Cmd("_Layers && analysis panel", ToggleLeftDock, new KeyGesture(Key.F9), isChecked: () => _leftDockVisible),
                 new Cmd("_Properties panel", ToggleRightDock, new KeyGesture(Key.F10), isChecked: () => _rightDockVisible),
-                new Cmd("_Map only", ToggleMapOnly, new KeyGesture(Key.F11), isChecked: () => !_leftDockVisible && !_rightDockVisible));
+                // macOS keeps F11 for Show Desktop, so the key never reaches the app there.
+                new Cmd("_Map only", ToggleMapOnly, new KeyGesture(Key.F11), macGesture: new KeyGesture(Key.M, KeyModifiers.Meta | KeyModifiers.Shift), isChecked: () => !_leftDockVisible && !_rightDockVisible));
             // macOS: full screen lives in the View menu with the system's ⌃⌘F (theme and language are in Settings…).
             if (mac) view.Add(null, new Cmd("Enter _full screen", ToggleFullScreen, macGesture: new KeyGesture(Key.F, KeyModifiers.Control | KeyModifiers.Meta),
                 isChecked: () => WindowState == WindowState.FullScreen));
@@ -200,7 +201,9 @@ namespace RasterField
                     null,
                     new Cmd("_Stream network…", () => _ = GenerateStreamNetworkAsync())),
                 new Cmd("Generate _contours…", () => _ = GenerateContoursAsync()),
-                new Cmd("Neutral line…", () => SetPathTool(_view.PathToolMode == PathTool.NeutralLine ? PathTool.None : PathTool.NeutralLine), isChecked: () => _view.PathToolMode == PathTool.NeutralLine));
+                new Cmd("Neutral line…", () => SetPathTool(_view.PathToolMode == PathTool.NeutralLine ? PathTool.None : PathTool.NeutralLine), isChecked: () => _view.PathToolMode == PathTool.NeutralLine),
+                new Cmd("_Buffer zone…", () => _ = BufferAsync()),
+                new Cmd("Combine _zones…", () => _ = CombineZonesAsync()));
 
             var tools = new Cmd("T_ools").Add(
                 new Cmd("_Identify (click the map)", () => SetIdentifyToolActive(!_view.IdentifyMode), isChecked: () => _view.IdentifyMode, toolKey: Key.I),
@@ -236,7 +239,7 @@ namespace RasterField
             _nativeMenuChecks.Clear();
             if (OperatingSystem.IsMacOS())
             {
-                NativeMenu.SetMenu(this, BuildNativeMenu());
+                App.SetNativeMenuItems(this, BuildNativeMenu());
             }
             else if (_menuHost?.Parent is DockPanel root)
             {
@@ -343,12 +346,8 @@ namespace RasterField
         /// The same menu model, built for macOS's system menu bar — shortcuts use Cmd
         /// (<see cref="KeyModifiers.Meta"/>), the platform convention, rather than Ctrl.
         /// </summary>
-        private NativeMenu BuildNativeMenu()
-        {
-            var root = new NativeMenu();
-            foreach (var top in BuildMenuModel()) root.Items.Add(ToNativeMenuItem(top));
-            return root;
-        }
+        private List<NativeMenuItemBase> BuildNativeMenu() =>
+            BuildMenuModel().Select(NativeMenuItemBase (top) => ToNativeMenuItem(top)).ToList();
 
         private NativeMenuItem ToNativeMenuItem(Cmd cmd)
         {

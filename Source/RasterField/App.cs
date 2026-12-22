@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
@@ -46,7 +47,7 @@ namespace RasterField
                 item.Click += (_, _) => run();
                 return item;
             }
-            var menu = new NativeMenu
+            SetNativeMenuItems(this, new NativeMenuItemBase[]
             {
                 Item(L.T("About RasterField…"), () => _ = Main?.ShowAboutAsync()),
                 new NativeMenuItemSeparator(),
@@ -55,8 +56,21 @@ namespace RasterField
                 Item(L.T("Hide RasterField"), () => (TryGetFeature(typeof(IActivatableLifetime)) as IActivatableLifetime)?.TryEnterBackground(), new KeyGesture(Key.H, KeyModifiers.Meta)),
                 new NativeMenuItemSeparator(),
                 Item(L.T("Quit RasterField"), () => Main?.Close(), new KeyGesture(Key.Q, KeyModifiers.Meta)),
-            };
-            NativeMenu.SetMenu(this, menu);
+            });
+        }
+
+        /// <summary>
+        /// Fills the native menu of <paramref name="owner"/> in place: Avalonia's macOS exporter
+        /// throws when a menu that is already shown is replaced by another <see cref="NativeMenu"/>.
+        /// </summary>
+        internal static void SetNativeMenuItems(AvaloniaObject owner, IEnumerable<NativeMenuItemBase> items)
+        {
+            var menu = NativeMenu.GetMenu(owner);
+            bool isNew = menu == null;
+            menu ??= new NativeMenu();
+            menu.Items.Clear();
+            foreach (var item in items) menu.Items.Add(item);
+            if (isNew) NativeMenu.SetMenu(owner, menu);
         }
 
         public override void OnFrameworkInitializationCompleted()
@@ -72,10 +86,12 @@ namespace RasterField
                 // "Open With" arrive as an activation (they are not command-line arguments there).
                 if (TryGetFeature(typeof(IActivatableLifetime)) is IActivatableLifetime activatable)
                 {
+                    // macOS also reports command-line files this way; those are already opened above.
+                    var startup = new HashSet<string>(Program.StartupPaths);
                     activatable.Activated += async (_, e) =>
                     {
                         if (e is not FileActivatedEventArgs files) return;
-                        var paths = MainWindow.LocalPaths(files.Files);
+                        var paths = MainWindow.LocalPaths(files.Files).Where(p => !startup.Remove(p)).ToList();
                         if (paths.Count > 0) await window.OpenPathsAsync(paths);
                     };
                 }

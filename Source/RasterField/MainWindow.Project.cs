@@ -35,7 +35,7 @@ namespace RasterField
         // ---- recipes ---------------------------------------------------------------------
 
         private sealed record RecipeResult(ErsDocument? Raster, ErvDocument? Vector, IReadOnlyList<double>? Widths,
-            IReadOnlyList<string?>? Labels, string Name, string Lineage, Color VectorColor);
+            IReadOnlyList<string?>? Labels, string Name, string Lineage, Color VectorColor, RoadCurve? Road = null, RoadEarthwork? Earthwork = null);
 
         /// <summary>Runs a recipe on its source layer (off the UI thread).</summary>
         private async Task<RecipeResult> ComputeRecipeAsync(
@@ -57,6 +57,10 @@ namespace RasterField
             {
                 case "neutral-design":
                     return NeutralDesignRecipeResult(src, recipe);
+                case "zone":
+                    return await ComputeZoneAsync(src, recipe, cancellationToken);
+                case "road-curve":
+                    return await ComputeRoadCurveAsync(src, recipe, cancellationToken);
                 case "bezier":
                 {
                     var o = new BezierPatchOptions
@@ -250,7 +254,7 @@ namespace RasterField
             }
             var v = AddDerivedVectorLayer(r.Vector!, r.Name, r.Lineage, r.VectorColor, r.Widths, r.Labels, lineWidth: 1.0);
             v.Recipe = recipe;
-            Flash(L.F("{0}: {1} object(s) — new vector layer (not saved yet).", r.Name, r.Vector!.Objects.Count));
+            Flash(L.F("{0}: {1} object(s) — new vector layer (not saved yet).", v.Name, r.Vector!.Objects.Count));
             return v;
         }
 
@@ -283,7 +287,10 @@ namespace RasterField
                         _view.CopyDisplaySettings(source, layer); // smoothing / sharpening: same values, same look
                     break;
                 case "hillshade":
-                    _view.ApplyDisplaySettings(layer, BuiltInPalettes.Grayscale, 0, 255);
+                    // Nearly flat terrain uses only a few of the 0–255 levels: stretch those, or it is one flat grey.
+                    var (dark, bright) = RasterHistogram.Build(raster).PercentileRange(1, 99);
+                    bool faint = bright > dark && bright - dark < 40;
+                    _view.ApplyDisplaySettings(layer, BuiltInPalettes.Grayscale, faint ? dark : 0, faint ? bright : 255);
                     break;
                 case "slope":
                     // The 99th percentile, so a few near-vertical edge cells don't wash out the rest.
@@ -321,6 +328,8 @@ namespace RasterField
                 "bezier" => await AskBezierRecipeAsync(src, recipe),
                 "contours" => await AskContourRecipeAsync(src, recipe),
                 "streams" => await AskStreamRecipeAsync(src, recipe),
+                "zone" => await AskZoneRecipeAsync(recipe),
+                "road-curve" => await AskRoadCurveRecipeAsync(recipe),
                 "filter" => await ShowFilterDialogAsync(src, recipe),
                 "curvature" => await ShowCurvatureDialogAsync() is CurvatureType t
                     ? new LayerRecipe("curvature", src, new Dictionary<string, string> { ["type"] = t.ToString() }) : null,
@@ -333,7 +342,13 @@ namespace RasterField
             await RunRecipeAsync(updated, T("Recomputing…"), r =>
             {
                 if (layer is RasterLayer rl && r.Raster != null) ApplyRecomputedRaster(rl, r.Raster, r.Name, r.Lineage, updated);
-                else if (layer is VectorLayer vl && r.Vector != null) _view.ReplaceVectorDocument(vl, r.Vector, r.Widths, r.Labels, r.Lineage, updated);
+                else if (layer is VectorLayer vl && r.Vector != null)
+                {
+                    // A zone's own name holds its distance; a name the user gave stays.
+                    string? name = updated.Operation == "zone" && vl.Lineage is { } was && vl.Name.StartsWith(was, StringComparison.Ordinal)
+                        ? r.Name + vl.Name[was.Length..] : null;
+                    _view.ReplaceVectorDocument(vl, r.Vector, r.Widths, r.Labels, r.Lineage, updated, name);
+                }
                 Flash(L.F("Recomputed: {0}", r.Lineage));
             });
         }

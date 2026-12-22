@@ -179,8 +179,8 @@ namespace RasterField
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 CanResize = height != null,
                 ShowInTaskbar = false,
-                Background = AppTheme.PanelBackground,
             };
+            window.Bind(Window.BackgroundProperty, window.GetResourceObservable("RfPanelBrush")); // follows a live theme switch
             if (height is double h) window.Height = h;
             else window.SizeToContent = SizeToContent.Height;
             return window;

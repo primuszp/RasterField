@@ -46,7 +46,7 @@ namespace RasterField
             Title = T("Palette editor");
             Width = 560;
             Height = 500;
-            Background = AppTheme.PanelBackground;
+            Bind(BackgroundProperty, this.GetResourceObservable("RfPanelBrush"));
             CanResize = true;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
 

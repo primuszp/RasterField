@@ -105,6 +105,160 @@ public sealed class NeutralDesignUiTests
         }), CancellationToken.None);
 
     [Fact]
+    public Task Click_on_a_guide_leads_a_long_stretch_that_undo_takes_back_at_once() => _session.Dispatch(() =>
+        WithTerrain(async (window, view, _) =>
+        {
+            Field<NumericUpDown>(window, "_designStep").Value = 5;
+            await Call(window, "DispatchNeutralPointAsync", 40.0, 60.0);
+            var session = Field<NeutralDesignSession>(window, "_designSession");
+            var guide = Field<System.Collections.Generic.IReadOnlyList<NeutralCandidate>[]>(window, "_designGuides")[0];
+            Assert.True(guide.Count > 8);
+            await Call(window, "DispatchNeutralPointAsync", guide[7].X, guide[7].Y);
+            Assert.Equal(8, session.Segments.Count);
+            Assert.Equal((guide[7].X, guide[7].Y), (session.End.X, session.End.Y));
+            await Call(window, "ChangeDesignHistoryAsync", false);
+            Assert.Empty(session.Segments);
+            await Call(window, "ChangeDesignHistoryAsync", true);
+            Assert.Equal(8, session.Segments.Count);
+        }), CancellationToken.None);
+
+    [Fact]
+    public Task Handles_continue_the_line_at_either_end_and_finished_ends_start_the_next_one() => _session.Dispatch(() =>
+        WithTerrain(async (window, view, _) =>
+        {
+            Field<NumericUpDown>(window, "_designStep").Value = 5;
+            async Task Lead(int segments)
+            {
+                var guide = Field<System.Collections.Generic.IReadOnlyList<NeutralCandidate>[]>(window, "_designGuides").First(g => g.Count >= segments);
+                await Call(window, "DispatchNeutralPointAsync", guide[segments - 1].X, guide[segments - 1].Y);
+            }
+            NeutralDesignSession Session() => Field<NeutralDesignSession>(window, "_designSession");
+            await Call(window, "DispatchNeutralPointAsync", 60.0, 60.0);
+            await Lead(4);
+            var end = Session().End;
+
+            await Call(window, "SwitchDesignEndAsync");
+            Assert.Equal((60.0, 60.0), (Session().End.X, Session().End.Y));
+            Assert.Equal(-5, Session().GradePercent);
+            await Lead(3);
+            Assert.Equal(7, Session().Segments.Count);
+            var start = Session().End;
+            Assert.Equal(100 + 0.125 * 60 - 0.05 * 15, start.Elevation, 3);
+
+            // Undo takes back the three segments, then returns to the first end, then goes on with its clicks.
+            await Call(window, "ChangeDesignHistoryAsync", false);
+            Assert.Equal(4, Session().Segments.Count);
+            await Call(window, "ChangeDesignHistoryAsync", true);
+            Assert.Equal((start.X, start.Y), (Session().End.X, Session().End.Y));
+            await Call(window, "ChangeDesignHistoryAsync", false);
+            await Call(window, "ChangeDesignHistoryAsync", false);
+            Assert.Equal((end.X, end.Y), (Session().End.X, Session().End.Y));
+            await Call(window, "ChangeDesignHistoryAsync", false);
+            Assert.Empty(Session().Segments);
+            await Call(window, "ChangeDesignHistoryAsync", true);
+
+            // A line drawn at both ends is stored from its start, with the grade that was asked for.
+            await Call(window, "SwitchDesignEndAsync");
+            await Lead(3);
+            Invoke(window, "CaptureActiveDesign");
+            var draft = Field<NeutralDesignDraft>(window, "_activeDesignDraft");
+            Assert.True(draft.Reversed);
+            draft.Validate();
+            var layer = (VectorLayer)Invoke(window, "FinishDesign")!;
+            var record = NeutralDesignRecord.FromJson(layer.Recipe!.Parameters["design"]);
+            Assert.Equal(5, record.GradePercent);
+            Assert.Equal((start.X, start.Y, end.X, end.Y), (record.Vertices[0][0], record.Vertices[0][1], record.Vertices[^1][0], record.Vertices[^1][1]));
+            Assert.Equal(35, record.Vertices[^1][3], 6);
+
+            Invoke(window, "SetPathTool", PathTool.NeutralLine);
+            var handles = (System.Collections.Generic.IReadOnlyList<(double X, double Y)>)typeof(RasterView).GetField("_neutralHandles", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(view)!;
+            Assert.Equal(new[] { (start.X, start.Y), (end.X, end.Y) }, handles);
+        }), CancellationToken.None);
+
+    [Fact]
+    public Task Zones_around_lines_combine_and_come_back_with_the_project() => _session.Dispatch(() =>
+        WithTerrain(async (window, view, directory) =>
+        {
+            var make = typeof(MainWindow).GetMethod("ZoneRecipe", BindingFlags.Static | BindingFlags.NonPublic)!;
+            Task Buffer(string wkt) => Call(window, "CreateDerivedAsync", make.Invoke(null, new object[] { view.ActiveLayer!, "line", wkt, 5.0 })!, "");
+            await Buffer("LINESTRING (20 60, 100 60)");
+            await Buffer("LINESTRING (60 20, 60 100)");
+            var zones = view.VectorLayers.ToArray();
+            Assert.Equal(2, zones.Select(z => z.Name).Distinct().Count());
+            var combine = typeof(MainWindow).GetMethod("CombineZonesAsync", BindingFlags.Instance | BindingFlags.NonPublic, new[] { typeof(VectorLayer), typeof(VectorLayer), typeof(int) })!;
+            await (Task)combine.Invoke(window, new object[] { zones[0], zones[1], 1 })!;
+            var common = view.VectorLayers.Single(l => !zones.Contains(l));
+            Assert.Equal(100, ZoneGeometry.Zones(common.Document).Area, 6);
+            string project = Path.Combine(directory, "zones.rfproj");
+            typeof(MainWindow).GetField("_projectPath", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(window, project);
+            await Call(window, "SaveProjectAsync", false);
+            using var restored = new MainWindow();
+            await restored.LoadProjectAsync(project);
+            var again = Field<RasterView>(restored, "_view").VectorLayers.Single(l => l.Name == common.Name);
+            Assert.Equal(100, ZoneGeometry.Zones(again.Document).Area, 6);
+        }), CancellationToken.None);
+
+    [Fact]
+    public Task Two_picked_points_give_a_reviewable_line_a_layer_and_its_section() => _session.Dispatch(() =>
+        WithTerrain(async (window, view, _) =>
+        {
+            Field<ListBox>(window, "_designMode").SelectedIndex = 1;
+            Field<RoadRulesEditor>(window, "_designRules").Rules = new RoadRules { MinimumRadius = 4, MaximumGradePercent = 5 };
+            Field<NumericUpDown>(window, "_designStep").Value = 5;
+            await Call(window, "DispatchNeutralPointAsync", 30.0, 60.0);
+            Assert.Null(Field<NeutralDesignSession?>(window, "_designSession"));
+            Assert.Single(view.CurrentPath);
+            await Call(window, "DispatchNeutralPointAsync", 60.0, 60.0);
+            var session = Field<NeutralDesignSession>(window, "_designSession");
+            Assert.Equal((60.0, 60.0), (session.End.X, session.End.Y));
+            Assert.InRange(session.GradePercent, 3.5, 5 + 1e-9);
+            Assert.True(Field<bool>(window, "_designPaused"));
+            Assert.True(Field<Button>(window, "_designFinish").IsEnabled);
+            var expected = Field<ProfileSeries[]>(window, "_designSeries");
+            Invoke(window, "FinishDesign");
+            var layer = Assert.Single(view.DrawOrder.OfType<VectorLayer>());
+            typeof(MainWindow).GetMethod("ShowLongitudinalSection", BindingFlags.Instance | BindingFlags.NonPublic, new[] { typeof(VectorLayer) })!.Invoke(window, new object[] { layer });
+            var section = Assert.Single(window.OwnedWindows.OfType<ProfileWindow>());
+            var series = (System.Collections.Generic.IReadOnlyList<ProfileSeries>)typeof(ProfileWindow).GetField("_series", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(section)!;
+            Assert.Equal(expected[0].Samples.Count, series[0].Samples.Count);
+            Assert.Equal(expected[1].Samples[^1].Value, series[1].Samples[^1].Value);
+            section.Close();
+        }), CancellationToken.None);
+
+    [Fact]
+    public Task Finished_line_gets_a_curved_road_axis_with_its_section() => _session.Dispatch(() =>
+        WithTerrain(async (window, view, directory) =>
+        {
+            Field<ListBox>(window, "_designMode").SelectedIndex = 1;
+            Field<RoadRulesEditor>(window, "_designRules").Rules = new RoadRules { MinimumRadius = 4, MaximumGradePercent = 5 };
+            Field<NumericUpDown>(window, "_designStep").Value = 5;
+            await Call(window, "DispatchNeutralPointAsync", 30.0, 60.0);
+            await Call(window, "DispatchNeutralPointAsync", 60.0, 60.0);
+            Invoke(window, "FinishDesign");
+            var neutral = Assert.Single(view.DrawOrder.OfType<VectorLayer>());
+            var make = typeof(MainWindow).GetMethod("RoadCurveRecipe", BindingFlags.Static | BindingFlags.NonPublic)!;
+            await Call(window, "CreateRoadCurveAsync", make.Invoke(null, new object[] { neutral.Recipe!, new RoadRules { MinimumRadius = 4, PlatformWidth = 6, CutSlope = 1.5, FillSlope = 2 } })!);
+            var road = view.DrawOrder.OfType<VectorLayer>().Single(l => l != neutral);
+            Assert.Equal("road-curve", road.Recipe!.Operation);
+            var points = ((VectorPolyline)road.Document.Objects.Single()).Points;
+            Assert.Equal((30.0, 60.0), points[0]);
+            Assert.Equal((60.0, 60.0), points[^1]);
+            Assert.True(points.Count > ((VectorPolyline)neutral.Document.Objects.Single()).Points.Count);
+            Assert.Single(window.OwnedWindows.OfType<ProfileWindow>()).Close();
+            string project = Path.Combine(directory, "road.rfproj");
+            typeof(MainWindow).GetField("_projectPath", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(window, project);
+            await Call(window, "SaveProjectAsync", false);
+            using var restored = new MainWindow();
+            await restored.LoadProjectAsync(project);
+            var again = Field<RasterView>(restored, "_view").DrawOrder.OfType<VectorLayer>().Single(l => l.Recipe!.Operation == "road-curve");
+            Assert.Equal(points, ((VectorPolyline)again.Document.Objects.Single()).Points);
+        }), CancellationToken.None);
+
+    [Fact]
+    public void Section_ticks_fall_on_round_distances() =>
+        Assert.Equal(new[] { 0.0, 500, 1000, 1500, 2000 }, ProfileChartControl.Ticks(0, 2140, 5));
+
+    [Fact]
     public Task Tool_switch_pause_and_resume_keep_the_working_line_and_refresh_stale_candidates() => _session.Dispatch(() =>
         WithTerrain(async (window, view, _) =>
         {

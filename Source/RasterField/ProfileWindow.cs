@@ -41,15 +41,15 @@ namespace RasterField
         private readonly string _distanceUnit;
 
         public ProfileWindow(IReadOnlyList<ProfileSeries> series, string distanceUnit, string? valueUnit,
-            Action<ProfileSample?>? hoverChanged = null)
+            Action<ProfileSample?>? hoverChanged = null, string? title = null, string? note = null)
         {
             _series = series ?? throw new ArgumentNullException(nameof(series));
             _distanceUnit = distanceUnit;
 
-            Title = L.T("Profile");
-            Width = 760;
+            Title = title ?? L.T("Profile");
+            Width = note == null ? 760 : 1000;
             Height = 460;
-            Background = AppTheme.PanelBackground;
+            Bind(BackgroundProperty, this.GetResourceObservable("RfPanelBrush"));
             MinWidth = 420;
             MinHeight = 280;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -80,6 +80,12 @@ namespace RasterField
             var root = new DockPanel();
             DockPanel.SetDock(buttons, Dock.Bottom);
             root.Children.Add(buttons);
+            if (note != null)
+            {
+                var text = new SelectableTextBlock { Text = note, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12, 0, 12, 10) };
+                DockPanel.SetDock(text, Dock.Bottom);
+                root.Children.Add(text);
+            }
             root.Children.Add(chart);
             Content = root;
         }
@@ -187,9 +193,10 @@ namespace RasterField
                 context.DrawLine(gridPen, new Point(MarginLeft, y), new Point(MarginLeft + plotW, y));
                 DrawText(context, v.ToString("g4", CultureInfo.CurrentCulture), new Point(4, y - 7), AppTheme.TextSecondary, 10);
             }
-            foreach (double d in new[] { _minDistance, (_minDistance + _maxDistance) / 2, _maxDistance })
+            foreach (double d in Ticks(_minDistance, _maxDistance, plotW / 90))
             {
                 double x = Sx(d);
+                context.DrawLine(gridPen, new Point(x, MarginTop), new Point(x, MarginTop + plotH));
                 var t = FormatText(d.ToString("0.##", CultureInfo.CurrentCulture), 10, AppTheme.TextSecondary);
                 context.DrawText(t, new Point(Math.Clamp(x - t.Width / 2, MarginLeft, MarginLeft + plotW - t.Width), MarginTop + plotH + 4));
             }
@@ -228,6 +235,14 @@ namespace RasterField
                 DrawText(context, series.Name, new Point(MarginLeft + 24, ly - 1), AppTheme.TextSecondary, 10);
                 ly += 14;
             }
+        }
+
+        /// <summary>Round distances (1, 2 or 5 × 10ⁿ apart), about <paramref name="count"/> of them.</summary>
+        internal static IEnumerable<double> Ticks(double from, double to, double count)
+        {
+            double raw = (to - from) / Math.Max(1, count), power = Math.Pow(10, Math.Floor(Math.Log10(raw)));
+            double step = power * (raw <= power ? 1 : raw <= 2 * power ? 2 : raw <= 5 * power ? 5 : 10);
+            for (double i = Math.Ceiling(from / step - 1e-9); i * step <= to + step * 1e-9; i++) yield return i * step + 0.0; // + 0.0 turns -0 into 0
         }
 
         protected override void OnPointerMoved(PointerEventArgs e)

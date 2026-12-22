@@ -24,7 +24,7 @@ namespace RasterField
         [STAThread]
         public static void Main(string[] args)
         {
-            StartupPaths = args.Where(a => !a.StartsWith('-') && File.Exists(a)).ToArray();
+            StartupPaths = args.Where(a => !a.StartsWith('-') && File.Exists(a)).Select(Path.GetFullPath).ToArray();
             BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
         }
 

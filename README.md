@@ -34,18 +34,31 @@ RasterField.slnx        solution
 P_00_01.ers / P_00_01.dat   sample dataset (640×450 IEEE4, EOV)
 ```
 
-## Constant-grade terrain tracing
+## Constant-grade (neutral) lines for road design
 
-**Analysis → Neutral line…** traces both constant-grade branches from a clicked
-start point. Enter a signed grade (%), maximum horizontal length, height tolerance
-and local grade tolerance. Each branch becomes a saveable vector layer; the
-profile compares terrain elevations with the target straight grade line and
-supports CSV export. Projects retain the calculation recipe. Loaded, metric
-terrain rasters are supported; streaming datasets must first be clipped.
-The **Between two points** mode searches for a fully checked connection to an exact
-endpoint, retaining chainage and direction in a bounded continuous-terrain search.
-See [two-point search, feasibility and limits](docs/SEMLEGES-VONAL-KETPONT.md).
-See [Semleges vonal — usage, method and limits](docs/SEMLEGES-VONAL.md).
+**Analysis → Neutral line…** has two modes; both need a loaded, metric terrain raster
+(clip streaming datasets first).
+
+- **From a point:** set the signed grade and pick a start point. The neutral
+  lines ahead are drawn up to 200 steps far; click on one and the line is led there.
+  Undo takes back a whole click.
+  Both ends of the line have a grab handle, so it can be continued at either end; while a
+  start is being picked, the ends of finished lines are handles too.
+- **Between two points:** set the largest grade allowed and pick A and B. The search
+  returns the shortest line it finds with one uniform grade and exact ends, with
+  switchbacks where needed. It is a finite search: no result is not a proof.
+
+**Finish** records the line as a vector layer and opens its longitudinal section
+(terrain and grade line, CSV export). The section can be reopened from the layer's menu.
+**Road design rules** (smallest radius, switchback radius, transition curves, straights, largest and smallest
+grade, vertical curves, cut or fill) can be filled in from a design speed and changed one by one. The two-point search looks for a
+line whose road axis keeps them all, with a gentler grade in tight curves where needed; finishing records that axis of straights, clothoids and arcs with its own
+section and its cut and fill volumes, and every place where a rule is broken is listed and marked on the map.
+
+**Buffer zone…** makes a zone around a layer's lines; **Combine zones…** gives the union, intersection or
+difference of two zone layers. Zonal statistics work on the result.
+
+See [use, method and limits](docs/SEMLEGES-VONAL.md) (Hungarian).
 
 ## Library
 
@@ -196,7 +209,7 @@ made.Save("new.ers");
 * **Mini-GIS layout** — three columns: *Layers* and *Analysis* (Identify / Profile / Measure &
   zone tabs) on the left, the map in the middle, the active layer's *Properties* (band, palette,
   stretch with an **interactive histogram** — drag its two handles —, gamma, opacity, **blend
-  mode**, derivation, metadata, full ERS header) and the legend on the right. `F9` / `F10` / `F11`
+  mode**, derivation, metadata, full ERS header) and the legend on the right. `F9` / `F10` / `F11` (`⇧⌘M` instead of `F11` on macOS)
   toggle the side panels / map only. **Command palette** (`Ctrl+K` / `⌘K`) searches every menu
   command, accent-insensitively, and shows its shortcut. *Help ▸ Keyboard shortcuts* is generated
   from the menu model, in the platform's notation (⌘, ⇧, ⌃ on macOS).

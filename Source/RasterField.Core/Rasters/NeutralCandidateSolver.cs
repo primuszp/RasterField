@@ -46,12 +46,17 @@ namespace RasterField.Rasters
 
         /// <summary>Searches the full circle, refining sign changes and sampled tangent minima.</summary>
         public static NeutralCandidateSearch Find(WorldSurfaceSampler surface, double x, double y,
-            double step, double requiredElevation, CancellationToken cancellationToken = default)
+            double step, double requiredElevation, CancellationToken cancellationToken = default) =>
+            Find(surface, x, y, step, requiredElevation, cancellationToken, coarse: false);
+
+        /// <summary><paramref name="coarse"/> samples the circle once per cell: enough to follow a line, not to list every direction.</summary>
+        internal static NeutralCandidateSearch Find(WorldSurfaceSampler surface, double x, double y,
+            double step, double requiredElevation, CancellationToken cancellationToken, bool coarse)
         {
             Validate(surface, x, y, step, requiredElevation);
             var (cellX, cellY) = surface.GeoReference.CellSize;
             double cell = Math.Min(cellX, cellY);
-            int count = (int)Math.Min(8192, Math.Max(720, Math.Ceiling(Turn * step / Math.Max(cell * 0.25, 1e-6))));
+            int count = (int)Math.Min(8192, Math.Max(coarse ? 72 : 720, Math.Ceiling(Turn * step / Math.Max(cell * (coarse ? 1 : 0.25), 1e-6))));
             double delta = Turn / count;
             var values = new double?[count];
             bool missing = false, level = true;

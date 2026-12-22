@@ -35,6 +35,7 @@ namespace RasterField
         private readonly TabControl _analysisTabs = new TabControl { Padding = new Thickness(0) };
         private readonly SelectableTextBlock _identifyText = new SelectableTextBlock { TextWrapping = TextWrapping.Wrap, FontSize = AppTheme.FontCaption + 0.5, LineHeight = 17 };
         private readonly ProfileChartControl _profileChart = new ProfileChartControl { MinHeight = 180 };
+        private readonly Button _pathFinishBtn = new Button();
         private readonly CheckBox _profileBezierBox = new CheckBox { IsChecked = true };
         private readonly CheckBox _profileAllLayersBox = new CheckBox { IsChecked = true };
         private readonly CheckBox _profileDeltaBox = new CheckBox { IsChecked = false };
@@ -518,14 +519,14 @@ namespace RasterField
 
         private Border BuildPathBar()
         {
-            var finishBtn = new Button { Content = T("Finish (Enter)") };
-            finishBtn.Click += (_, _) => _view.FinishPath();
+            _pathFinishBtn.Content = T("Finish (Enter)");
+            _pathFinishBtn.Click += (_, _) => _view.FinishPath();
             var clearBtn = new Button { Content = T("Clear") };
             clearBtn.Click += (_, _) => _view.ClearPath();
             var closeBtn = new Button { Content = T("Close") };
             closeBtn.Click += (_, _) => SetPathTool(PathTool.None);
 
-            _pathBar.Child = ToolBarContent(_pathTitleText, _pathInfoText, finishBtn, clearBtn, closeBtn);
+            _pathBar.Child = ToolBarContent(_pathTitleText, _pathInfoText, _pathFinishBtn, clearBtn, closeBtn);
             return _pathBar;
         }
 
@@ -553,6 +554,7 @@ namespace RasterField
             {
                 SetClipToolActive(false);
                 _view.IdentifyMode = false;
+                Flash(_layerInfo);
                 if (!_leftDockVisible) { _leftDockVisible = true; ApplyDockVisibility(); }
                 _analysisTabs.SelectedIndex = tool == PathTool.NeutralLine ? 3 : tool == PathTool.Profile ? 1 : 2;
             }
@@ -560,10 +562,10 @@ namespace RasterField
             _pathBar.IsVisible = tool != PathTool.None && tool != PathTool.NeutralLine;
             _pathTitleText.Text = tool switch
             {
-                PathTool.Profile => T("Profile —"),
+                PathTool.Profile => T("Profile"),
                 PathTool.NeutralLine => T("Neutral line"),
-                PathTool.Measure => T("Measure —"),
-                PathTool.Zone => T("Zone —"),
+                PathTool.Measure => T("Measure"),
+                PathTool.Zone => T("Zone"),
                 _ => "",
             };
             OnPathChanged();
@@ -576,8 +578,10 @@ namespace RasterField
             int n = _view.CurrentPath.Count;
             _pathInfoText.Text = n == 0
                 ? T("click to add points · drag a point to move it · drag a segment midpoint to insert a point · double-click / right-click / Enter to finish · Backspace removes the last point")
+                : _view.IsPathFinished ? L.F("{0} point(s) — drag a point to adjust, click the map to start a new path", n)
                 : L.F("{0} point(s) — double-click / Enter to finish, Backspace to undo a point, Esc to clear", n);
-            if (tool == PathTool.NeutralLine) _pathInfoText.Text = T("Click the terrain to trace both branches.");
+            _pathFinishBtn.IsVisible = !_view.IsPathFinished;
+            if (tool == PathTool.NeutralLine) _pathInfoText.Text = "";
             switch (tool)
             {
                 case PathTool.Profile: UpdateProfile(); break;
@@ -948,7 +952,7 @@ namespace RasterField
                 _histogram.SetData(null, null);
                 _legend.SetColorizer(null);
                 _metaText.Text = active?.IsFrame == true ? T("Vector-only view — add a raster layer for values, palettes and analysis.") : T("No layers loaded.");
-                _infoText.Text = active?.IsFrame == true ? T("Vector-only view") : T("No layers loaded.");
+                _infoText.Text = _layerInfo = active?.IsFrame == true ? T("Vector-only view") : T("No layers loaded.");
                 _coordText.Text = _cellText.Text = _valueText.Text = "";
                 UpdateScaleText();
                 return;
@@ -987,7 +991,7 @@ namespace RasterField
                 ? "—"
                 : L.F("data {0:g4} … {1:g4}  (µ {2:g4}, σ {3:g4}){4}", stats.Minimum, stats.Maximum, stats.Mean, stats.StandardDeviation,
                     _view.IsStreaming ? T(", approx.") : "");
-            _infoText.Text = string.Format(CultureInfo.CurrentCulture,
+            _infoText.Text = _layerInfo = string.Format(CultureInfo.CurrentCulture,
                 "{0}  |  {1}×{2}  {3}  {4}  |  {5}{6}",
                 active.Name, header.RasterInfo.NrOfCellsPerLine, header.RasterInfo.NrOfLines,
                 header.RasterInfo.CellType, crs, statsText, _view.IsStreaming ? "  |  " + T("streaming (large dataset)") : "");
@@ -1073,6 +1077,8 @@ namespace RasterField
             {
                 Text = layer.Name + (layer.IsUnsaved ? " ●" : ""),
                 VerticalAlignment = VerticalAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                MaxLines = 2,
                 TextTrimming = TextTrimming.CharacterEllipsis,
             };
             ToolTip.SetTip(nameText, LayerTip(layer.Name, layer.Lineage, layer.IsUnsaved) + "\n" + L.F("{0} object(s)", layer.Document.Objects.Count));
@@ -1100,6 +1106,8 @@ namespace RasterField
             var nameText = new TextBlock
             {
                 Text = layer.Name + (layer.IsUnsaved ? " ●" : ""),
+                TextWrapping = TextWrapping.Wrap,
+                MaxLines = 2,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center,
                 FontWeight = isActive ? FontWeight.SemiBold : FontWeight.Normal,
@@ -1193,9 +1201,19 @@ namespace RasterField
             var menu = new ContextMenu();
             menu.Items.Add(Item(T("Zoom to layer"), () => { if (layer.Extent() is { } e) _view.ZoomToWorld(e.MinX, e.MinY, e.MaxX, e.MaxY); }));
             var firstLine = layer.Document.Objects.OfType<VectorPolyline>().FirstOrDefault(l => l.Points.Count >= 2);
+            if (layer.DesignData is { AcceptedSegments: > 0 })
+                menu.Items.Add(Item(T("Longitudinal section…"), () => ShowLongitudinalSection(layer)));
+            if (layer.Recipe is { Operation: "neutral-design" } design)
+                menu.Items.Add(Item(T("Curves and switchbacks…"), async () => { if (await AskRoadCurveRecipeAsync(design) is { } road) await CreateRoadCurveAsync(road); }));
+            if (layer.Recipe is { Operation: "road-curve" } curve)
+                menu.Items.Add(Item(T("Longitudinal section…"), () => _ = RunRecipeAsync(curve, T("Fitting curves…"), r => ShowRoadSection(layer.Name, r))));
             if (firstLine != null)
                 menu.Items.Add(Item(T("Profile along the first line"), () => { SetPathTool(PathTool.Profile); _view.SetPath(firstLine.Points.ToList()); }));
-            if (layer.Document.Objects.Any(o => o is VectorPolygon or VectorMapPolygon or VectorBox))
+            if (firstLine != null)
+                menu.Items.Add(Item(T("Buffer zone…"), () => _ = BufferAsync(layer)));
+            if (ZoneGeometry.HasZones(layer.Document))
+                menu.Items.Add(Item(T("Combine zones…"), () => _ = CombineZonesAsync(layer)));
+            if (ZoneGeometry.HasZones(layer.Document))
                 menu.Items.Add(Item(T("Zonal statistics of the active raster…"), () => _ = ZonalByLayerAsync(layer)));
             if (layer.Recipe != null)
                 menu.Items.Add(Item(T("Parameters / recompute…"), () => _ = EditRecipeAsync(layer)));
@@ -1389,6 +1407,13 @@ namespace RasterField
                 foreach (var child in cmd.Children) if (child != null) Walk(child, path);
             }
             foreach (var top in BuildMenuModel()) Walk(top, "");
+            var settings = new Cmd("Settings").Add(
+                new Cmd("Appearance").Add(
+                    new Cmd("System", () => SetThemeMode(ThemeMode.System)),
+                    new Cmd("Light", () => SetThemeMode(ThemeMode.Light)),
+                    new Cmd("Dark", () => SetThemeMode(ThemeMode.Dark))));
+            if (OperatingSystem.IsMacOS()) settings.Add(new Cmd("Settings…", () => _ = ShowSettingsAsync())); // in the application menu there
+            Walk(settings, "");
 
             var box = new TextBox { Watermark = T("Type a command… (e.g. contour, bézier, undo)") };
             var list = new ListBox { Height = 340, Background = Avalonia.Media.Brushes.Transparent };

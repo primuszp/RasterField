@@ -1,4 +1,7 @@
-# Két pont közötti semleges vonal
+# Két pont közötti semleges vonal (korábbi algoritmus)
+
+> A felület ma már a `NeutralConnector` keresőt használja: [használat és módszer](SEMLEGES-VONAL.md).
+> Az itt leírt `FindRoute` a régi projektek újraszámolásához maradt meg.
 
 Az **Elemzés → Semleges vonal…** panelen válaszd a **Két pont között** módot.
 Add meg az előjeles esést, a maximális vonalhosszt, a magassági és helyi eséstűrést,

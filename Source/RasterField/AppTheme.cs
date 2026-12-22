@@ -128,6 +128,14 @@ namespace RasterField
             public static readonly Geometry Derived = Geometry.Parse("M3,2 V8.5 H11 M8,5.5 L11,8.5 L8,11.5");
             public static readonly Geometry NeutralLine = Geometry.Parse("M1,13 C5,13 5,8 7,7 S9,1 13,1 M1,8 C3,8 4,5.5 4.5,1 M9.5,13 C10,9.5 11,7 13,6.5");
             public static readonly Geometry Crop = Geometry.Parse("M3.5,0.5 V10.5 H13.5 M0.5,3.5 H10.5 V13.5");
+            public static readonly Geometry Undo = Geometry.Parse("M5,2 L2,5 L5,8 M2,5 H8.5 A3.5,3.5 0 0 1 8.5,12 H5");
+            public static readonly Geometry Redo = Geometry.Parse("M9,2 L12,5 L9,8 M12,5 H5.5 A3.5,3.5 0 0 0 5.5,12 H9");
+            public static readonly Geometry Pause = Geometry.Parse("M4.5,2.5 V11.5 M9.5,2.5 V11.5");
+            public static readonly Geometry Play = Geometry.Parse("M4,2.5 L11.5,7 L4,11.5 Z");
+            public static readonly Geometry OtherEnd = Geometry.Parse("M4,4.5 L1.5,7 L4,9.5 M10,4.5 L12.5,7 L10,9.5 M1.5,7 H12.5");
+            public static readonly Geometry Follow = Geometry.Parse("M1,12.5 C4,12.5 3.5,8.5 7,8 M7,1.5 L12.5,6.5 L9.5,7 L8,10 Z");
+            public static readonly Geometry HalfStep = Geometry.Parse("M1.5,4 V10 M12.5,4 V10 M7,5 V9 M1.5,7 H7");
+            public static readonly Geometry Buffer = Geometry.Parse("M4,10 L10,4 M1.8,7.8 L7.8,1.8 A3.1,3.1 0 0 1 12.2,6.2 L6.2,12.2 A3.1,3.1 0 0 1 1.8,7.8");
             public static readonly Geometry Fit = Geometry.Parse("M1.5,5 V1.5 H5 M9,1.5 H12.5 V5 M12.5,9 V12.5 H9 M5,12.5 H1.5 V9");
             public static readonly Geometry Plus = Geometry.Parse("M7,2 V12 M2,7 H12");
             public static readonly Geometry Minus = Geometry.Parse("M2,7 H12");

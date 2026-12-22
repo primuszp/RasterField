@@ -52,6 +52,41 @@ public sealed class LayerPropertiesTests
     }, CancellationToken.None);
 
     [Fact]
+    public Task Rebuilding_the_menus_keeps_the_native_menu_instance() => _session.Dispatch(() =>
+    {
+        if (!OperatingSystem.IsMacOS()) return;
+        using var window = new MainWindow();
+        var menu = NativeMenu.GetMenu(window);
+        int count = menu!.Items.Count;
+        Invoke(window, "RebuildMenus");
+        Assert.Same(menu, NativeMenu.GetMenu(window)); // Avalonia's exporter throws for a new one
+        Assert.Equal(count, menu.Items.Count);
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task Zoom_to_fit_shows_every_visible_layer_not_only_the_active_one() => _session.Dispatch(() =>
+    {
+        var view = new RasterView();
+        view.Measure(new Avalonia.Size(400, 400));
+        view.Arrange(new Avalonia.Rect(0, 0, 400, 400));
+        view.AddLayer(ErsDocument.Create(new Raster(100, 100), 0, 100, 1, 1), "large");
+        view.AddLayer(ErsDocument.Create(new Raster(10, 10), 0, 100, 1, 1), "small");
+        view.SetActiveLayer(view.Layers.Single(l => l.Name == "small"));
+
+        view.ZoomToFit();
+        double small = view.GetViewState()!.Value.WorldPerPixel;
+        view.ZoomToAll();
+        var all = view.GetViewState()!.Value;
+        Assert.True(all.WorldPerPixel > 5 * small);
+        Assert.Equal(50, all.X, 3);
+        Assert.Equal(50, all.Y, 3);
+
+        view.SetLayerVisible(view.Layers.Single(l => l.Name == "large"), false);
+        view.ZoomToAll();
+        Assert.Equal(small, view.GetViewState()!.Value.WorldPerPixel, 6);
+    }, CancellationToken.None);
+
+    [Fact]
     public Task Emboss_overlay_and_saved_metadata_reach_properties_panel() => _session.Dispatch(() =>
     {
         string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));

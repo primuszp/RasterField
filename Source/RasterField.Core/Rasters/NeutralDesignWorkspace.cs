@@ -57,6 +57,8 @@ namespace RasterField.Rasters
         public int Band { get; set; }
         /// <summary>Whether this variant is shown on the map.</summary>
         public bool Visible { get; set; } = true;
+        /// <summary>Whether the line is stored from its end to its start, because it is being continued at the start.</summary>
+        public bool Reversed { get; set; }
         /// <summary>All accepted and redo vertices, with stored decisions.</summary>
         public NeutralDesignRecord Record { get; set; } = new NeutralDesignRecord();
         /// <summary>Number of segments currently applied; remaining segments form redo history.</summary>

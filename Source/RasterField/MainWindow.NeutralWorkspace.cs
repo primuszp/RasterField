@@ -48,15 +48,15 @@ public sealed partial class MainWindow
         {
             if (_designSession != null) return;
             var point = await AskDesignCoordinates();
-            if (point.HasValue) { SetPathTool(PathTool.NeutralLine); await StartDesignAsync(point.Value.X, point.Value.Y); }
+            if (point.HasValue) { SetPathTool(PathTool.NeutralLine); await DispatchNeutralPointAsync(point.Value.X, point.Value.Y); }
         }));
-        body.Children.Add(new TextBlock { Text = T("Optional target · arrival radius (m)"), TextWrapping = TextWrapping.Wrap });
+        body.Children.Add(new TextBlock { Text = T("Target radius (m)") });
         body.Children.Add(_designRadius);
         _designRadius.ValueChanged += (_, _) => { if (_designTarget != null) { _designTarget.Radius = (double)(_designRadius.Value ?? 10); ShowDesignTarget(); } };
         body.Children.Add(Action("Pick target on map", () =>
         {
             StopContinuousDesign(); SetPathTool(PathTool.NeutralLine); _designPickingTarget = true;
-            _designStatus.Text = T("Click the target centre. Arrival stops at the circle, without snapping to its centre.");
+            _designStatus.Text = T("Click the target.");
             return Task.CompletedTask;
         }));
         body.Children.Add(Action("Target coordinates…", async () =>
@@ -65,22 +65,23 @@ public sealed partial class MainWindow
         }));
         body.Children.Add(Action("Remove target", () => { _designTarget = null; ShowDesignTarget(); return Task.CompletedTask; }));
         body.Children.Add(_designTargetText);
-        body.Children.Add(Action("New variant from the same start…", NewDesignVariantAsync));
+        body.Children.Add(Action("New variant…", NewDesignVariantAsync));
         body.Children.Add(_designVariants);
+        body.Children.Add(Action("Buffer zone…", () => BufferAsync()));
+        body.Children.Add(Action("Combine zones…", () => CombineZonesAsync()));
         body.Children.Add(Action("Review an existing line…", ReviewExistingDesignAsync));
         body.Children.Add(_designReviewResults);
-        _designContinuous.Content = T("Continuous drawing");
         _designContinuous.Click += (_, _) =>
         {
             if (_continuousRunning) StopContinuousDesign();
             else if (_designSession != null && !_designPaused && !_designBusy && DesignSourceValid() && !DesignTargetReached())
-            { _continuousRunning = true; _designContinuous.Content = T("Stop continuous drawing"); _designTimer.Start(); }
+            { _continuousRunning = true; _designContinuous.Classes.Add("active"); _designTimer.Start(); }
         };
         _designTimer.Tick += async (_, _) => await ContinuousDesignTickAsync();
         Deactivated += (_, _) => StopContinuousDesign();
         _view.PointerExited += (_, _) => { _designPointer = null; StopContinuousDesign(); };
         _view.PointerPressed += (_, _) => StopContinuousDesign();
-        return new Expander { Header = T("Design tools"), Content = body, HorizontalAlignment = HorizontalAlignment.Stretch };
+        return new Expander { Header = T("More tools"), Content = body, HorizontalAlignment = HorizontalAlignment.Stretch };
     }
 
     private async Task<(double X, double Y)?> AskDesignCoordinates()
@@ -112,13 +113,13 @@ public sealed partial class MainWindow
         if (_designSession != null && _designTarget != null)
         {
             _designTargetText.Text += "\n" + L.F("Distance to target: {0:0.##} m", _designTarget.Distance(_designSession.End.X, _designSession.End.Y));
-            if (DesignTargetReached()) { StopContinuousDesign(); _designStatus.Text = T("Arrival area reached. Review the line and finish, or continue manually."); }
-            else if (_designTarget.LevelPassed(_designSession)) { StopContinuousDesign(); _designTargetText.Text += "\n" + T("Target elevation passed outside the arrival area."); }
+            if (DesignTargetReached()) { StopContinuousDesign(); _designStatus.Text = T("Target reached."); }
+            else if (_designTarget.LevelPassed(_designSession)) { StopContinuousDesign(); _designTargetText.Text += "\n" + T("Target level passed."); }
         }
     }
 
     private void StopContinuousDesign()
-    { _continuousRunning = false; _designTimer.Stop(); _designContinuous.Content = T("Continuous drawing"); }
+    { _continuousRunning = false; _designTimer.Stop(); _designContinuous.Classes.Remove("active"); }
 
     private async Task ContinuousDesignTickAsync()
     {
@@ -136,7 +137,7 @@ public sealed partial class MainWindow
             {
                 var candidate = _designCandidates[_designSelected];
                 if (!_designTarget.Reached(candidate.X, candidate.Y) && (_designSession.GradePercent > 0 ? candidate.Elevation > level : _designSession.GradePercent < 0 && candidate.Elevation < level))
-                { StopContinuousDesign(); _designStatus.Text = T("Target elevation passed outside the arrival area."); return; }
+                { StopContinuousDesign(); _designStatus.Text = T("Target level passed."); return; }
             }
             int count = _designSession.Segments.Count;
             await DispatchNeutralPointAsync(p.X, p.Y);
@@ -196,10 +197,12 @@ public sealed partial class MainWindow
         return layer;
     }
 
+    private static double SignedGrade(NeutralDesignDraft draft) => draft.Reversed ? 0 - draft.Record.GradePercent : draft.Record.GradePercent;
+
     private async Task NewDesignVariantAsync()
     {
         if (_designSession == null || _designBusy || !DesignSourceValid()) return;
-        var text = await AskTextAsync(T("New variant"), T("Signed grade (%)"), _designSession.GradePercent.ToString(CultureInfo.InvariantCulture));
+        var text = await AskTextAsync(T("New variant"), T("Grade (%)"), SignedGrade(_activeDesignDraft!).ToString(CultureInfo.InvariantCulture));
         if (text == null) return;
         if (!decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var grade) || grade < -100 || grade > 100)
         { await MessageAsync(T("Neutral line"), T("Enter a grade between -100 and 100.")); return; }
@@ -210,9 +213,9 @@ public sealed partial class MainWindow
     {
         if (_designSession == null || _designBusy || !DesignSourceValid()) return;
         if (grade < -100 || grade > 100) throw new ArgumentOutOfRangeException(nameof(grade));
-        var start = _designSession.Vertices[0]; var source = _designSource; var target = _designTarget;
+        var start = _activeDesignDraft!.Reversed ? _designSession.End : _designSession.Vertices[0]; var source = _designSource; var target = _designTarget;
         CaptureActiveDesign(); ClearDesign(keepDraft: true);
-        _view.SetActiveLayer(source!); _designGrade.Value = grade; _designTarget = target;
+        _view.SetActiveLayer(source!); _designMode.SelectedIndex = 0; _designGrade.Value = grade; _designTarget = target;
         SetPathTool(PathTool.NeutralLine); await StartDesignAsync(start.X, start.Y);
     }
 
@@ -223,10 +226,10 @@ public sealed partial class MainWindow
         if (!_designDraftSources.TryGetValue(draft, out var source) || !_view.Layers.Contains(source))
         {
             source = _view.ActiveLayer;
-            if (source == null || source.IsFrame) { _designStatus.Text = T("Source unavailable. Stored geometry is retained; restore its terrain source to continue."); return; }
+            if (source == null || source.IsFrame) { _designStatus.Text = T("The original terrain is not loaded."); return; }
         }
         _view.SetActiveLayer(source); _view.SetActiveBand(draft.Band);
-        if (source.ActiveBand != draft.Band) { _designStatus.Text = T("Terrain changed. The stored trial is retained but cannot be resumed on different terrain."); return; }
+        if (source.ActiveBand != draft.Band) { _designStatus.Text = T("The terrain has changed. This line cannot go on."); return; }
         var document = source.Document;
         long generation = ++_designGeneration;
         _designBusy = true; UpdateDesignControls();
@@ -236,14 +239,14 @@ public sealed partial class MainWindow
             if (loaded == null || !ReferenceEquals(loaded.Value.Source, source)) return;
             var signature = await Task.Run(() => DesignSourceSignature(loaded.Value.Raster, source));
             if (generation != _designGeneration || !ReferenceEquals(_view.ActiveLayer, source) || !ReferenceEquals(document, source.Document) || source.ActiveBand != draft.Band) return;
-            if (signature != draft.SourceSignature) { _designStatus.Text = T("Terrain changed. The stored trial is retained but cannot be resumed on different terrain."); return; }
+            if (signature != draft.SourceSignature) { _designStatus.Text = T("The terrain has changed. This line cannot go on."); return; }
             _designDraftSources[draft] = source;
             _designPaused = true;
             _designSession = NeutralDesignSession.Restore(new WorldSurfaceSampler(SurfaceSampler.BSpline(loaded.Value.Raster), source.Document.GeoReference), draft);
             _activeDesignDraft = draft; _designSource = source; _designDocument = source.Document; _designBand = draft.Band;
-            _designTarget = draft.Target; _designStep.Value = (decimal)draft.Step; _designGrade.Value = (decimal)draft.Record.GradePercent;
+            _designTarget = draft.Target; _designStep.Value = (decimal)draft.Step; _designGrade.Value = (decimal)SignedGrade(draft);
             if (_designTarget != null) _designRadius.Value = (decimal)_designTarget.Radius;
-            _designStatus.Text = T("Trial paused. Your working line is retained; resume to continue.");
+            _designStatus.Text = T("Paused. Click a line end to go on.");
             ShowDesignPreview(); ShowDesignTarget(); RebuildDesignVariants();
         }
         finally { if (generation == _designGeneration) { _designBusy = false; UpdateDesignControls(); } }
@@ -264,7 +267,7 @@ public sealed partial class MainWindow
             };
             var summary = new TextBlock
             {
-                Text = L.F("{0:0.###}% · {1:0.##} m · deviation {2:0.###} m · warnings {3}", draft.Record.GradePercent, end[3],
+                Text = L.F("{0:0.###}% · {1:0.##} m · deviation {2:0.###} m · warnings {3}", SignedGrade(draft), end[3],
                 draft.Record.MaximumDeviations.Take(draft.AcceptedSegments).DefaultIfEmpty().Max(), draft.Record.Warnings.Take(draft.AcceptedSegments).Count(w => w != NeutralDesignWarning.None)),
                 TextWrapping = TextWrapping.Wrap
             };
@@ -320,14 +323,14 @@ public sealed partial class MainWindow
         _view.SetNeutralReviewSegment(null);
         double reference = checks[0].ReferenceGradePercent;
         _designReviewResults.Children.Add(new TextBlock { Text = L.F("Reference grade: {0:0.###}%", reference), TextWrapping = TextWrapping.Wrap });
-        if (Math.Abs(reference) < 0.5 || Math.Abs(reference) > 8) _designReviewResults.Children.Add(new TextBlock { Text = T("The grade is outside the 0.5–8% guidance range."), TextWrapping = TextWrapping.Wrap });
-        _designReviewResults.Children.Add(new TextBlock { Text = T("Sampled checks only; these observations are not an engineering compliance certificate."), TextWrapping = TextWrapping.Wrap });
+        if (Math.Abs(reference) < 0.5 || Math.Abs(reference) > 8) _designReviewResults.Children.Add(new TextBlock { Text = T("The grade is outside 0.5–8%."), TextWrapping = TextWrapping.Wrap });
+        _designReviewResults.Children.Add(new TextBlock { Text = T("A sampled check, not a certificate."), TextWrapping = TextWrapping.Wrap });
         for (int i = 0; i < checks.Count; i++)
         {
             var check = checks[i]; var sample = check.Profile[check.Profile.Count / 2];
             var label = L.F("Segment {0}: {1} · deviation {2:0.###} m", i + 1, check.IsValid ? (check.Warnings == NeutralDesignWarning.None ? T("No warnings") : DesignWarningText(check.Warnings)) : T("Incomplete terrain"), check.MaximumDeviation);
             double segmentLength = check.End.Distance - check.Profile[0].Distance;
-            if (segmentLength > 20.01) label += "\n" + T("Long step: consider 20 m or less for closer terrain following.");
+            if (segmentLength > 20.01) label += "\n" + T("Long step: 20 m or less is better.");
             var row = new Button { Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap }, HorizontalAlignment = HorizontalAlignment.Stretch };
             ToolTip.SetTip(row, label); row.Click += (_, _) =>
             {

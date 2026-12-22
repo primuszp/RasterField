@@ -559,7 +559,7 @@ namespace RasterField
         {
             if (active) { SetClipToolActive(false); SetPathTool(PathTool.None); _analysisTabs.SelectedIndex = 0; }
             _view.IdentifyMode = active;
-            Flash(active ? T("Identify: click the map to list every visible layer's value there (Esc to stop).") : "");
+            Flash(active ? T("Identify: click the map to list every visible layer's value there (Esc to stop).") : _layerInfo);
             RefreshMenuChecks();
         }
 

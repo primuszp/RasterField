@@ -38,7 +38,6 @@ namespace RasterField
         private readonly ComboBox _paletteBox = new ComboBox
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<string>((name, _) => new TextBlock { Text = T(name ?? string.Empty) }),
         };
         private readonly CheckBox _reverseBox = new CheckBox { Content = T("Reverse palette") };
         private readonly ComboBox _stretchBox = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -69,7 +68,7 @@ namespace RasterField
         };
 
         private readonly Border _clipBar = ToolBar(Color.FromRgb(255, 210, 0));
-        private readonly TextBlock _clipTitleText = new TextBlock { Text = T("Clip tool —"), FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        private readonly TextBlock _clipTitleText = new TextBlock { Text = T("Clip tool"), FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         private readonly TextBlock _clipInfoText = new TextBlock { TextWrapping = TextWrapping.Wrap };
         private readonly Button _clipCropBtn = new Button { Content = T("Crop → new layer"), IsEnabled = false };
 
@@ -151,7 +150,7 @@ namespace RasterField
 
             Content = BuildLayout();
             if (OperatingSystem.IsMacOS())
-                Avalonia.Controls.NativeMenu.SetMenu(this, BuildNativeMenu());
+                App.SetNativeMenuItems(this, BuildNativeMenu());
             PopulateControls();
             WireEvents();
             SetControlsEnabled(false);
@@ -182,8 +181,12 @@ namespace RasterField
         {
             Background = AppTheme.WindowBackground;
             ApplyTitleBarTheme();
-            if (_sidePanelBorder != null) _sidePanelBorder.Background = AppTheme.PanelBackground;
-            if (_leftPanelBorder != null) _leftPanelBorder.Background = AppTheme.PanelBackground;
+            foreach (var panel in new[] { _sidePanelBorder, _leftPanelBorder })
+            {
+                if (panel == null) continue;
+                panel.Background = AppTheme.PanelBackground;
+                panel.BorderBrush = AppTheme.Border;
+            }
             if (_statusBarHost != null) _statusBarHost.Background = AppTheme.PanelBackground;
             foreach (var t in new[] { _coordText, _cellText, _valueText, _scaleText, _infoText }) t.Foreground = AppTheme.TextSecondary;
             _clipTitleText.Foreground = AppTheme.Accent;
@@ -192,7 +195,7 @@ namespace RasterField
             _pathInfoText.Foreground = AppTheme.TextPrimary;
             _busyOverlay.Background = AppTheme.OverlayScrim;
             _view.Background = AppTheme.CanvasBackground;
-            _view.InvalidateVisual();
+            foreach (var drawn in new Control[] { _view, _legend, _histogram, _profileChart, _designChart }) drawn.InvalidateVisual();
             RebuildLayersPanel(); // the active-layer row highlight is theme-aware too
         }
 
@@ -357,7 +360,7 @@ namespace RasterField
         {
             _view.SelectionMode = active;
             _clipBar.IsVisible = active;
-            if (active) { SetPathTool(PathTool.None); _view.IdentifyMode = false; }
+            if (active) { SetPathTool(PathTool.None); _view.IdentifyMode = false; Flash(_layerInfo); }
             UpdateClipPanel();
             RefreshMenuChecks();
         }
@@ -472,6 +475,7 @@ namespace RasterField
         {
             _syncing = true;
 
+            _paletteBox.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<string>((name, _) => PaletteRow(name));
             _paletteBox.ItemsSource = _palettes.Names.ToList();
             _paletteBox.SelectedItem = _palettes.Names.Contains("Elevation") ? "Elevation" : _palettes.Names.FirstOrDefault();
 
@@ -863,6 +867,26 @@ namespace RasterField
         {
             var p = _palettes.GetOrDefault(_paletteBox.SelectedItem as string);
             return _reverseBox.IsChecked == true ? p.Reversed() : p;
+        }
+
+        /// <summary>A palette list row: a colour strip and the translated name.</summary>
+        private DockPanel PaletteRow(string? name)
+        {
+            var ramp = new LinearGradientBrush { EndPoint = new RelativePoint(1, 0, RelativeUnit.Relative) };
+            if (_palettes.Get(name) is { } palette)
+                for (int i = 0; i <= 16; i++)
+                {
+                    var c = palette.Sample(i / 16.0);
+                    ramp.GradientStops.Add(new GradientStop(Color.FromArgb(c.A, c.R, c.G, c.B), i / 16.0));
+                }
+            return new DockPanel
+            {
+                Children =
+                {
+                    new Border { Width = 40, Height = 12, CornerRadius = new CornerRadius(3), Background = ramp, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center },
+                    new TextBlock { Text = T(name ?? string.Empty), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center },
+                },
+            };
         }
 
         private void ApplyPalette()
@@ -1375,6 +1399,9 @@ namespace RasterField
             }
             if (HandleToolKey(e) || HandleMenuGesture(e)) e.Handled = true;
         }
+
+        /// <summary>The active layer's summary, the status bar's text when no message is due.</summary>
+        private string _layerInfo = "";
 
         private void Flash(string message) => _infoText.Text = message;
 
