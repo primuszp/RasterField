@@ -95,6 +95,11 @@ namespace RasterField
             body.Children.Add(callout);
             body.Children.Add(_designStats);
             body.Children.Add(_designPreviewText);
+            foreach (var text in new[] { _designStats, _designPreviewText })
+            {
+                text.IsVisible = false; // an empty line would still take up the panel's spacing
+                text.PropertyChanged += (_, e) => { if (e.Property == TextBlock.TextProperty) text.IsVisible = !string.IsNullOrEmpty(text.Text); };
+            }
             _designAcceptWarning.Content = T("Accept this segment with warnings");
             _designAcceptWarning.Click += async (_, _) => await AcceptDesignWarningAsync();
             _designSmallerStep.Content = T("Recalculate with half the step");
@@ -144,7 +149,7 @@ namespace RasterField
             DockPanel.SetDock(_designFooter, Dock.Bottom);
             panel.Children.Add(_designFooter);
             panel.Children.Add(new ScrollViewer { Content = body });
-            _neutralWorkspace.ItemsSource = new[] { new TabItem { Header = T("Interactive"), Content = panel } };
+            _neutralWorkspace.ItemsSource = new[] { new TabItem { IsVisible = false, Content = panel } };
             _neutralWorkspace.SelectedIndex = 0;
             _neutralWorkspace.SelectionChanged += (_, e) =>
             {

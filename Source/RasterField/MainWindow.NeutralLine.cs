@@ -201,7 +201,7 @@ namespace RasterField
             string[] statLabels = { T("Length"), T("max |Δz|"), T("max |Δgrade|") };
             for (int i = 0; i < 3; i++)
             {
-                _neutralStatValues[i] = new TextBlock { Text = "—", FontSize = AppTheme.FontBody + 2, FontWeight = FontWeight.SemiBold, FontFeatures = new FontFeatureCollection { FontFeature.Parse("tnum") }, TextTrimming = TextTrimming.CharacterEllipsis };
+                _neutralStatValues[i] = new TextBlock { Text = "—", FontSize = AppTheme.FontBody + 2, FontWeight = FontWeight.SemiBold, FontFeatures = AppTheme.TabularDigits, TextTrimming = TextTrimming.CharacterEllipsis };
                 var tile = new Border
                 {
                     Child = new StackPanel
@@ -344,7 +344,7 @@ namespace RasterField
                 var tone = failed && active ? warn : AppTheme.Accent;
                 dot.Background = active ? tone : Brushes.Transparent;
                 dot.BorderBrush = active || done ? tone : AppTheme.Border;
-                if (active && !failed) dot.BoxShadow = BoxShadows.Parse(AppTheme.IsDark ? "0 0 0 3 #384FB3A9" : "0 0 0 3 #2E1D867C");
+                if (active && !failed) dot.BoxShadow = BoxShadows.Parse(AppTheme.IsDark ? "0 0 0 3 #384FB3A9" : "0 0 0 3 #2E1A7B72");
                 var label = new TextBlock
                 {
                     Text = steps[i],
@@ -411,6 +411,14 @@ namespace RasterField
         }
 
 
+        private void ClearNeutralResults()
+        {
+            _neutralRouteResult = null;
+            _neutralResults = Array.Empty<NeutralLineBranch>();
+            _neutralSeries = Array.Empty<ProfileSeries>();
+            _neutralChart.SetSeries(_neutralSeries, "m", "m");
+        }
+
         private async Task TraceNeutralLineAsync(double x, double y)
         {
             _neutralCts?.Cancel();
@@ -429,10 +437,7 @@ namespace RasterField
                 HeightTolerance = (double)_neutralHeightTolerance.Value.Value,
                 GradeTolerancePercent = (double)_neutralGradeTolerance.Value.Value,
             };
-            _neutralRouteResult = null;
-            _neutralResults = Array.Empty<NeutralLineBranch>();
-            _neutralSeries = Array.Empty<ProfileSeries>();
-            _neutralChart.SetSeries(_neutralSeries, "m", "m");
+            ClearNeutralResults();
             _neutralPoints.Text = L.F("Start: {0:0.##}, {1:0.##}", x, y);
             _view.SetPath(new[] { (x, y) });
             SetNeutralStage(NeutralStage.Working);

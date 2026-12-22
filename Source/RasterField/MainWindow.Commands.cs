@@ -187,20 +187,20 @@ namespace RasterField
                 new Cmd("_Compare / ΔZ && volume…", () => _ = CompareRastersAsync()),
                 null,
                 new Cmd("_Terrain").Add(
-                    new Cmd("_Slope", () => _ = ComputeTerrainAsync(TerrainProduct.Slope)),
-                    new Cmd("_Aspect", () => _ = ComputeTerrainAsync(TerrainProduct.Aspect)),
-                    new Cmd("_Hillshade", () => _ = ComputeTerrainAsync(TerrainProduct.Hillshade)),
-                    new Cmd("S_wiss-style relief", () => _ = ComputeSwissReliefAsync()),
+                    new Cmd("_Slope", () => _ = ComputeTerrainAsync("slope", T("Slope"))),
+                    new Cmd("_Aspect", () => _ = ComputeTerrainAsync("aspect", T("Aspect"))),
+                    new Cmd("_Hillshade", () => _ = ComputeTerrainAsync("hillshade", T("Hillshade"))),
+                    new Cmd("S_wiss-style relief", () => _ = ComputeTerrainAsync("swissrelief", T("Swiss-style relief"), T("Rendering Swiss-style relief…"))),
                     new Cmd("_Curvature…", () => _ = ComputeCurvatureAsync()),
                     null,
                     new Cmd("_Viewshed…", () => _ = ComputeViewshedAsync())),
                 new Cmd("_Hydrology").Add(
-                    new Cmd("_Flow direction (D8)", () => _ = ComputeFlowDirectionAsync()),
-                    new Cmd("Flow acc_umulation", () => _ = ComputeFlowAccumulationAsync()),
+                    new Cmd("_Flow direction (D8)", () => _ = ComputeTerrainAsync("flowdir", T("Flow direction"), T("Computing flow direction…"))),
+                    new Cmd("Flow acc_umulation", () => _ = ComputeTerrainAsync("flowacc", T("Flow accumulation"), T("Computing flow accumulation…"))),
                     null,
                     new Cmd("_Stream network…", () => _ = GenerateStreamNetworkAsync())),
                 new Cmd("Generate _contours…", () => _ = GenerateContoursAsync()),
-                new Cmd("Neutral line…", () => SetPathTool(PathTool.NeutralLine)));
+                new Cmd("Neutral line…", () => SetPathTool(_view.PathToolMode == PathTool.NeutralLine ? PathTool.None : PathTool.NeutralLine), isChecked: () => _view.PathToolMode == PathTool.NeutralLine));
 
             var tools = new Cmd("T_ools").Add(
                 new Cmd("_Identify (click the map)", () => SetIdentifyToolActive(!_view.IdentifyMode), isChecked: () => _view.IdentifyMode, toolKey: Key.I),
@@ -238,7 +238,7 @@ namespace RasterField
             {
                 NativeMenu.SetMenu(this, BuildNativeMenu());
             }
-            else if (Content is DockPanel root && _menuHost != null)
+            else if (_menuHost?.Parent is DockPanel root)
             {
                 int index = root.Children.IndexOf(_menuHost);
                 var menu = BuildMenu();
@@ -384,6 +384,7 @@ namespace RasterField
         {
             foreach (var (item, isChecked) in _menuChecks) item.IsChecked = isChecked();
             foreach (var (item, isChecked) in _nativeMenuChecks) item.IsChecked = isChecked();
+            foreach (var (button, isChecked) in _mapToolChecks) button.Classes.Set("active", isChecked());
         }
 
         private void SetDisplayResampling(DisplayResampling mode)
@@ -499,7 +500,7 @@ namespace RasterField
             }
             foreach (var child in form.Children.OfType<TextBlock>().Where(t => Grid.GetColumn(t) == 0))
             {
-                child.FontFeatures = new FontFeatureCollection { FontFeature.Parse("tnum") };
+                child.FontFeatures = AppTheme.TabularDigits;
                 child.Foreground = AppTheme.TextSecondary;
                 child.MinWidth = 90;
             }

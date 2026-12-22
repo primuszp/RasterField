@@ -44,19 +44,21 @@ namespace RasterField.Rasters
 
             double scale = binCount / (max - min);
             float[] s = raster.Samples;
-            long total = 0;
-            for (int i = 0; i < s.Length; i++)
+            foreach (var part in ParallelRows.Blocks(raster.Height, (first, end) =>
             {
-                float v = s[i];
-                if (raster.IsNoData(v)) continue;
-                int bin = (int)((v - min) * scale);
-                if (bin < 0) bin = 0;
-                else if (bin >= binCount) bin = binCount - 1;
-                bins[bin]++;
-                total++;
-            }
+                var block = new long[binCount];
+                for (int i = first * raster.Width; i < end * raster.Width; i++)
+                {
+                    float v = s[i];
+                    if (raster.IsNoData(v)) continue;
+                    int bin = (int)((v - min) * scale);
+                    block[bin < 0 ? 0 : bin >= binCount ? binCount - 1 : bin]++;
+                }
+                return block;
+            }))
+                for (int i = 0; i < binCount; i++) bins[i] += part[i];
 
-            return new RasterHistogram(bins, min, max, total);
+            return new RasterHistogram(bins, min, max, stats.ValidCount);
         }
 
         /// <summary>Approximate value at the given percentile (0-100) of the valid samples.</summary>

@@ -22,107 +22,85 @@ namespace RasterField
     public static class AppStyles
     {
         /// <summary>FluentTheme configured with the app palette and compact density.</summary>
-        public static FluentTheme CreateFluentTheme()
+        public static FluentTheme CreateFluentTheme() => new FluentTheme
         {
-            var theme = new FluentTheme { DensityStyle = DensityStyle.Compact };
-            theme.Palettes[ThemeVariant.Dark] = new ColorPaletteResources
+            DensityStyle = DensityStyle.Compact,
+            Palettes =
             {
-                Accent = AppTheme.DarkAccentColor,
-                RegionColor = AppTheme.DarkWindowColor,
-            };
-            theme.Palettes[ThemeVariant.Light] = new ColorPaletteResources
-            {
-                Accent = AppTheme.LightAccentColor,
-                RegionColor = AppTheme.LightWindowColor,
-            };
-            return theme;
-        }
+                [ThemeVariant.Dark] = new ColorPaletteResources { Accent = AppTheme.AccentPair.Dark.Color, RegionColor = AppTheme.WindowPair.Dark.Color },
+                [ThemeVariant.Light] = new ColorPaletteResources { Accent = AppTheme.AccentPair.Light.Color, RegionColor = AppTheme.WindowPair.Light.Color },
+            },
+        };
 
         /// <summary>Theme-dependent brushes the custom templates bind to.</summary>
         public static void AddResources(IResourceDictionary resources)
         {
-            ResourceDictionary Dict(Color accent, Color track, Color ring) => new ResourceDictionary
+            var dark = new ResourceDictionary();
+            var light = new ResourceDictionary();
+            resources.ThemeDictionaries[ThemeVariant.Dark] = dark;
+            resources.ThemeDictionaries[ThemeVariant.Light] = light;
+            void Share(string key, AppTheme.Pair pair) { dark[key] = pair.Dark; light[key] = pair.Light; }
+            void Brush(uint darkArgb, uint lightArgb, params string[] keys)
             {
-                ["RfAccentBrush"] = new SolidColorBrush(accent),
-                ["RfTrackBrush"] = new SolidColorBrush(track),
-                ["RfThumbRingBrush"] = new SolidColorBrush(ring),
-            };
-            var dark = Dict(AppTheme.DarkAccentColor, Color.FromRgb(0x3A, 0x41, 0x4C), Color.FromRgb(0xE8, 0xEC, 0xF0));
-            var light = Dict(AppTheme.LightAccentColor, Color.FromRgb(0xC9, 0xCF, 0xD6), Colors.White);
+                var pair = new AppTheme.Pair(darkArgb, lightArgb);
+                foreach (var key in keys) Share(key, pair);
+            }
 
-            dark["RfBorderBrush"] = new SolidColorBrush(Color.FromRgb(0x2E, 0x34, 0x3E));
-            light["RfBorderBrush"] = new SolidColorBrush(Color.FromRgb(0xD6, 0xDB, 0xE1));
+            Share("RfAccentBrush", AppTheme.AccentPair);
+            Share("RfBorderBrush", AppTheme.BorderPair);
+            Share("RfPanelBrush", AppTheme.PanelPair);
+            Share("RfTextPrimaryBrush", AppTheme.TextPrimaryPair);
+            Share("RfTextSecondaryBrush", AppTheme.TextSecondaryPair);
+            Brush(0xFF3A414C, 0xFFC9CFD6, "RfTrackBrush");
+            Brush(0xFFE8ECF0, 0xFFFFFFFF, "RfThumbRingBrush");
 
             // Layer cards: resting, hovered, active (selected) and active + hovered.
-            dark["RfCardBrush"] = new SolidColorBrush(Color.FromRgb(0x23, 0x28, 0x30));
-            dark["RfCardHoverBrush"] = new SolidColorBrush(Color.FromRgb(0x2B, 0x31, 0x3B));
-            dark["RfCardActiveBrush"] = new SolidColorBrush(Color.FromRgb(0x1D, 0x30, 0x31));
-            dark["RfCardActiveHoverBrush"] = new SolidColorBrush(Color.FromRgb(0x23, 0x3A, 0x3B));
-            light["RfCardBrush"] = new SolidColorBrush(Color.FromRgb(0xE6, 0xE9, 0xED));
-            light["RfCardHoverBrush"] = new SolidColorBrush(Color.FromRgb(0xDC, 0xE0, 0xE5));
-            light["RfCardActiveBrush"] = new SolidColorBrush(Color.FromRgb(0xE0, 0xF0, 0xEE));
-            light["RfCardActiveHoverBrush"] = new SolidColorBrush(Color.FromRgb(0xD3, 0xEA, 0xE7));
+            Share("RfCardBrush", AppTheme.BarPair);
+            Brush(0xFF2B313B, 0xFFE2E6EB, "RfCardHoverBrush");
+            Share("RfCardActiveBrush", ActiveCard);
+            Share("RfCardActiveHoverBrush", ActiveCardHover);
 
             // Flat icon buttons: muted glyph at rest, a soft round wash and a stronger glyph on hover.
-            dark["RfIconBrush"] = new SolidColorBrush(Color.FromRgb(0x8B, 0x94, 0xA2));
-            dark["RfIconHoverBrush"] = new SolidColorBrush(Color.FromRgb(0xE8, 0xEC, 0xF0));
-            dark["RfIconHoverBackground"] = new SolidColorBrush(Colors.White, 0.09);
-            dark["RfIconPressedBackground"] = new SolidColorBrush(Colors.White, 0.16);
-            light["RfIconBrush"] = new SolidColorBrush(Color.FromRgb(0x62, 0x6C, 0x7A));
-            light["RfIconHoverBrush"] = new SolidColorBrush(Color.FromRgb(0x1F, 0x26, 0x30));
-            light["RfIconHoverBackground"] = new SolidColorBrush(Colors.Black, 0.07);
-            light["RfIconPressedBackground"] = new SolidColorBrush(Colors.Black, 0.13);
+            Share("RfIconBrush", AppTheme.TextSecondaryPair);
+            Brush(0xFFE8ECF0, 0xFF1F2630, "RfIconHoverBrush");
+            Brush(0x17FFFFFF, 0x12000000, "RfIconHoverBackground");
+            Brush(0x29FFFFFF, 0x21000000, "RfIconPressedBackground");
 
             // Fields (text, numeric, combo): a quiet inset well with a hairline that firms up on hover
             // and turns accent on focus, plus a soft accent halo — instead of Fluent's thick underline.
-            static SolidColorBrush B(uint argb) => new SolidColorBrush(Color.FromUInt32(argb));
-            void Fields(ResourceDictionary d, uint bg, uint bgHover, uint border, uint borderHover, uint placeholder, Color accent)
-            {
-                foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundFocused", "ComboBoxBackground", "ComboBoxBackgroundUnfocused", "ComboBoxBackgroundFocused" })
-                    d[key] = B(bg);
-                d["TextControlBackgroundPointerOver"] = d["ComboBoxBackgroundPointerOver"] = d["ComboBoxBackgroundPressed"] = B(bgHover);
-                d["TextControlBorderBrush"] = d["ComboBoxBorderBrush"] = B(border);
-                d["TextControlBorderBrushPointerOver"] = d["ComboBoxBorderBrushPointerOver"] = B(borderHover);
-                d["TextControlBorderBrushFocused"] = d["ComboBoxBorderBrushPressed"] = d["ComboBoxBackgroundBorderBrushFocused"] = new SolidColorBrush(accent);
-                d["TextControlPlaceholderForeground"] = d["TextControlPlaceholderForegroundPointerOver"] = d["TextControlPlaceholderForegroundFocused"] = B(placeholder);
-                d["RfFieldBorderHoverBrush"] = B(borderHover);
-                d["RfFocusRing"] = new BoxShadows(new BoxShadow { Spread = 3, Color = Color.FromArgb(0x38, accent.R, accent.G, accent.B) });
-            }
-            Fields(dark, 0xFF171A1F, 0xFF1A1E24, 0xFF2F3540, 0xFF434B58, 0xFF5F6876, AppTheme.DarkAccentColor);
-            Fields(light, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFD3D9E0, 0xFFAEB7C2, 0xFF98A1AD, AppTheme.LightAccentColor);
+            Brush(0xFF171A1F, 0xFFFFFFFF, "TextControlBackground", "TextControlBackgroundFocused",
+                "ComboBoxBackground", "ComboBoxBackgroundUnfocused", "ComboBoxBackgroundFocused");
+            Brush(0xFF1A1E24, 0xFFFFFFFF, "TextControlBackgroundPointerOver", "ComboBoxBackgroundPointerOver", "ComboBoxBackgroundPressed");
+            Brush(0xFF2F3540, 0xFFD3D9E0, "TextControlBorderBrush", "ComboBoxBorderBrush");
+            Brush(0xFF434B58, 0xFFAEB7C2, "TextControlBorderBrushPointerOver", "ComboBoxBorderBrushPointerOver", "RfFieldBorderHoverBrush",
+                "ButtonBorderBrushPointerOver", "ButtonBorderBrushPressed");
+            Brush(0xFF7F8998, 0xFF6B7582, "TextControlPlaceholderForeground", "TextControlPlaceholderForegroundPointerOver", "TextControlPlaceholderForegroundFocused");
+            foreach (var key in new[] { "TextControlBorderBrushFocused", "ComboBoxBorderBrushPressed", "ComboBoxBackgroundBorderBrushFocused" })
+                Share(key, AppTheme.AccentPair);
+            // Disabled fields and buttons stay the same shape and only fade, never Fluent's grey slab.
+            Brush(0x00000000, 0x00000000, "TextControlBackgroundDisabled", "ComboBoxBackgroundDisabled", "ButtonBackgroundDisabled");
+            foreach (var key in new[] { "TextControlBorderBrushDisabled", "ComboBoxBorderBrushDisabled", "ButtonBorderBrushDisabled" })
+                Share(key, AppTheme.BorderPair);
+            static BoxShadows Ring(Color c) => new(new BoxShadow { Spread = 3, Color = Color.FromArgb(0x38, c.R, c.G, c.B) });
+            dark["RfFocusRing"] = Ring(AppTheme.AccentPair.Dark.Color);
+            light["RfFocusRing"] = Ring(AppTheme.AccentPair.Light.Color);
 
             // Secondary buttons: a slightly raised tile with a hairline, never Fluent's flat grey slab.
-            void Buttons(ResourceDictionary d, uint bg, uint hover, uint pressed, uint border, uint borderHover)
-            {
-                d["ButtonBackground"] = B(bg);
-                d["ButtonBackgroundPointerOver"] = B(hover);
-                d["ButtonBackgroundPressed"] = B(pressed);
-                d["ButtonBorderBrush"] = B(border);
-                d["ButtonBorderBrushPointerOver"] = d["ButtonBorderBrushPressed"] = B(borderHover);
-            }
-            Buttons(dark, 0xFF252A32, 0xFF2C323B, 0xFF20242B, 0xFF333A45, 0xFF434B58);
+            Brush(0xFF252A32, 0xFFFFFFFF, "ButtonBackground");
+            Brush(0xFF2C323B, 0xFFF2F4F7, "ButtonBackgroundPointerOver");
+            Brush(0xFF20242B, 0xFFE8EBEF, "ButtonBackgroundPressed");
+            Brush(0xFF333A45, 0xFFD3D9E0, "ButtonBorderBrush");
             // Accented buttons in dark mode: a deeper teal, so white text keeps ≥ 4.5 : 1 contrast
             // (the bright dark-theme accent is right for lines and dots, too light under text).
-            dark["AccentButtonBackground"] = B(0xFF23766D);
-            dark["AccentButtonBackgroundPointerOver"] = B(0xFF2A847A);
-            dark["AccentButtonBackgroundPressed"] = B(0xFF1D6860);
-            dark["AccentButtonForeground"] = dark["AccentButtonForegroundPointerOver"] = dark["AccentButtonForegroundPressed"] = B(0xFFFFFFFF);
-            Buttons(light, 0xFFFFFFFF, 0xFFF2F4F7, 0xFFE8EBEF, 0xFFD3D9E0, 0xFFAEB7C2);
+            dark["AccentButtonBackground"] = new SolidColorBrush(0xFF23766D);
+            dark["AccentButtonBackgroundPointerOver"] = new SolidColorBrush(0xFF2A847A);
+            dark["AccentButtonBackgroundPressed"] = new SolidColorBrush(0xFF1D6860);
+            dark["AccentButtonForeground"] = dark["AccentButtonForegroundPointerOver"] = dark["AccentButtonForegroundPressed"] = Brushes.White;
 
             // Tinted callouts (hints, result summaries) and the stat tiles in the analysis panel.
-            dark["RfCalloutBrush"] = new SolidColorBrush(AppTheme.DarkAccentColor, 0.10);
-            light["RfCalloutBrush"] = new SolidColorBrush(AppTheme.LightAccentColor, 0.08);
-            dark["RfWarnBrush"] = B(0xFFE0A458);
-            light["RfWarnBrush"] = B(0xFFB4700F);
-            dark["RfWarnCalloutBrush"] = new SolidColorBrush(Color.FromRgb(0xE0, 0xA4, 0x58), 0.12);
-            light["RfWarnCalloutBrush"] = new SolidColorBrush(Color.FromRgb(0xB4, 0x70, 0x0F), 0.09);
-            dark["RfTextPrimaryBrush"] = AppTheme.DarkTextPrimaryBrush;
-            light["RfTextPrimaryBrush"] = AppTheme.LightTextPrimaryBrush;
-            dark["RfTextSecondaryBrush"] = AppTheme.DarkTextSecondaryBrush;
-            light["RfTextSecondaryBrush"] = AppTheme.LightTextSecondaryBrush;
-
-            resources.ThemeDictionaries[ThemeVariant.Dark] = dark;
-            resources.ThemeDictionaries[ThemeVariant.Light] = light;
+            Brush(0x1A4FB3A9, 0x141A7B72, "RfCalloutBrush");
+            Brush(0xFFE0A458, 0xFFB4700F, "RfWarnBrush");
+            Brush(0x1FE0A458, 0x17B4700F, "RfWarnCalloutBrush");
 
             // Geometry shared by every field and button: one radius, hairline borders also when focused.
             resources["ControlCornerRadius"] = new CornerRadius(6);
@@ -144,14 +122,21 @@ namespace RasterField
             resources["SliderPostContentMargin"] = new GridLength(0);
             resources["SliderHorizontalHeight"] = 22.0;
 
-            // Expanders ("Advanced"): a field-height header instead of Fluent's 48 px slab.
+            // Expanders are flat, collapsible panel sections: a quiet header row over unboxed content.
+            Brush(0x00000000, 0x00000000, "ExpanderHeaderBackground", "ExpanderHeaderBackgroundPointerOver",
+                "ExpanderHeaderBackgroundPressed", "ExpanderHeaderBackgroundDisabled", "ExpanderContentBackground");
+            foreach (var key in new[] { "ExpanderHeaderForegroundPointerOver", "ExpanderChevronForegroundPointerOver" }) Share(key, AppTheme.AccentPair);
+            resources["ExpanderHeaderBorderThickness"] = resources["ExpanderContentDownBorderThickness"] = new Thickness(0);
             resources["ExpanderMinHeight"] = FieldHeight + 4;
-            resources["ExpanderHeaderPadding"] = new Thickness(12, 0, 8, 0);
-            resources["ExpanderContentPadding"] = new Thickness(12, 10, 12, 12);
+            resources["ExpanderHeaderPadding"] = new Thickness(0);
+            resources["ExpanderContentPadding"] = new Thickness(0, 2, 0, 10);
         }
 
         /// <summary>The height of every text field, numeric box, combo box and standard button.</summary>
         public const double FieldHeight = 28;
+
+        private static readonly AppTheme.Pair ActiveCard = new(0xFF1D3031, 0xFFE0F0EE);
+        private static readonly AppTheme.Pair ActiveCardHover = new(0xFF233A3B, 0xFFD3EAE7);
 
         /// <summary>
         /// A segmented ListBox's selected item is a raised tile rather than Fluent's accent wash: Fluent
@@ -159,569 +144,262 @@ namespace RasterField
         /// for this control only (selected, selected + hover, selected + pressed).
         /// </summary>
         public static void UseSegmentedSelectionBrushes(Control control) =>
-            UseSelectionBrushes(control, Color.FromRgb(0x33, 0x3A, 0x45), Color.FromRgb(0x3A, 0x42, 0x4E), Colors.White, Color.FromRgb(0xF7, 0xF8, 0xFA));
+            UseSelectionBrushes(control, new(0xFF333A45, 0xFFFFFFFF), new(0xFF3A424E, 0xFFF7F8FA));
 
         /// <summary>A list's selected row as a soft accent tint (the active-card colours) instead of Fluent's strong wash.</summary>
-        public static void UseSoftSelectionBrushes(Control control) =>
-            UseSelectionBrushes(control, Color.FromRgb(0x1D, 0x30, 0x31), Color.FromRgb(0x23, 0x3A, 0x3B), Color.FromRgb(0xE0, 0xF0, 0xEE), Color.FromRgb(0xD3, 0xEA, 0xE7));
+        public static void UseSoftSelectionBrushes(Control control) => UseSelectionBrushes(control, ActiveCard, ActiveCardHover);
 
-        private static void UseSelectionBrushes(Control control, Color darkSelected, Color darkHover, Color lightSelected, Color lightHover)
+        private static void UseSelectionBrushes(Control control, AppTheme.Pair selected, AppTheme.Pair hover)
         {
-            ResourceDictionary Dict(Color selected, Color hover) => new ResourceDictionary
+            static ResourceDictionary Dict(IBrush selected, IBrush hover) => new ResourceDictionary
             {
-                ["SystemControlHighlightListAccentLowBrush"] = new SolidColorBrush(selected),
-                ["SystemControlHighlightListAccentMediumBrush"] = new SolidColorBrush(hover),
-                ["SystemControlHighlightListAccentHighBrush"] = new SolidColorBrush(hover),
+                ["SystemControlHighlightListAccentLowBrush"] = selected,
+                ["SystemControlHighlightListAccentMediumBrush"] = hover,
+                ["SystemControlHighlightListAccentHighBrush"] = hover,
             };
-            control.Resources.ThemeDictionaries[ThemeVariant.Dark] = Dict(darkSelected, darkHover);
-            control.Resources.ThemeDictionaries[ThemeVariant.Light] = Dict(lightSelected, lightHover);
+            control.Resources.ThemeDictionaries[ThemeVariant.Dark] = Dict(selected.Dark, hover.Dark);
+            control.Resources.ThemeDictionaries[ThemeVariant.Light] = Dict(selected.Light, hover.Light);
         }
 
         /// <summary>The app's styles; add after the FluentTheme.</summary>
         public static Styles Create()
         {
             var styles = new Styles();
+            void Add(Func<Selector?, Selector> selector, params (AvaloniaProperty Property, object? Value)[] setters)
+            {
+                var style = new Style(selector);
+                foreach (var (property, value) in setters) style.Setters.Add(new Setter(property, value));
+                styles.Add(style);
+            }
+            static DynamicResourceExtension Res(string key) => new(key);
 
             // ---- type scale: one body size everywhere (Fluent defaults to 14, tab headers to 24) ----
-            styles.Add(new Style(x => x.OfType<Window>())
-            {
-                Setters =
-                {
-                    new Setter(TextElement.FontSizeProperty, AppTheme.FontBody),
-                },
-            });
-            styles.Add(new Style(x => x.OfType<MenuItem>()) { Setters = { new Setter(TextElement.FontSizeProperty, AppTheme.FontBody) } });
-            styles.Add(new Style(x => x.OfType<Menu>()) { Setters = { new Setter(TemplatedControl.PaddingProperty, new Thickness(6, 2)) } });
-            styles.Add(new Style(x => x.OfType<ToolTip>()) { Setters = { new Setter(TextElement.FontSizeProperty, AppTheme.FontCaption) } });
+            Add(x => x.OfType<Window>(), (TextElement.FontSizeProperty, AppTheme.FontBody));
+            Add(x => x.OfType<MenuItem>(), (TextElement.FontSizeProperty, AppTheme.FontBody));
+            Add(x => x.OfType<Menu>(), (TemplatedControl.PaddingProperty, new Thickness(6, 2)));
+            Add(x => x.OfType<ToolTip>(), (TextElement.FontSizeProperty, AppTheme.FontCaption));
 
             // ---- tabs: small, calm headers; the selected one is semibold with the accent pipe ----
-            styles.Add(new Style(x => x.OfType<TabItem>())
-            {
-                Setters =
-                {
-                    new Setter(TextElement.FontSizeProperty, AppTheme.FontBody),
-                    new Setter(Layoutable.MinHeightProperty, 30.0),
-                    new Setter(TemplatedControl.PaddingProperty, new Thickness(10, 2)),
-                    new Setter(TextElement.FontWeightProperty, FontWeight.Normal),
-                },
-            });
-            styles.Add(new Style(x => x.OfType<TabItem>().Class(":selected"))
-            {
-                Setters = { new Setter(TextElement.FontWeightProperty, FontWeight.SemiBold) },
-            });
+            Add(x => x.OfType<TabItem>(),
+                (TextElement.FontSizeProperty, AppTheme.FontBody), (Layoutable.MinHeightProperty, 30.0),
+                (TemplatedControl.PaddingProperty, new Thickness(10, 2)), (TextElement.FontWeightProperty, FontWeight.Normal));
+            Add(x => x.OfType<TabItem>().Class(":selected"), (TextElement.FontWeightProperty, FontWeight.SemiBold));
 
             // ---- slider: 3 px track, a small ringed thumb that grows slightly on hover ----
-            styles.Add(new Style(x => x.OfType<Slider>())
-            {
-                Setters = { new Setter(Layoutable.MinHeightProperty, 22.0) },
-            });
-            styles.Add(new Style(x => x.OfType<Slider>().Template().OfType<Track>().Name("PART_Track"))
-            {
-                Setters = { new Setter(Layoutable.HeightProperty, 18.0) },
-            });
-            styles.Add(new Style(x => x.OfType<Slider>().Template().OfType<RepeatButton>().Name("PART_DecreaseButton"))
-            {
-                Setters = { new Setter(TemplatedControl.TemplateProperty, TrackPart("RfAccentBrush")) },
-            });
-            styles.Add(new Style(x => x.OfType<Slider>().Template().OfType<RepeatButton>().Name("PART_IncreaseButton"))
-            {
-                Setters = { new Setter(TemplatedControl.TemplateProperty, TrackPart("RfTrackBrush")) },
-            });
-            styles.Add(new Style(x => x.OfType<Slider>().Template().OfType<Thumb>().Name("thumb"))
-            {
-                Setters =
-                {
-                    new Setter(TemplatedControl.TemplateProperty, ThumbTemplate()),
-                    new Setter(Layoutable.WidthProperty, 14.0),
-                    new Setter(Visual.RenderTransformProperty, new ScaleTransform(1, 1)),
-                },
-            });
+            Add(x => x.OfType<Slider>(), (Layoutable.MinHeightProperty, 22.0));
+            Add(x => x.OfType<Slider>().Template().OfType<Track>().Name("PART_Track"), (Layoutable.HeightProperty, 18.0));
+            Add(x => x.OfType<Slider>().Template().OfType<RepeatButton>().Name("PART_DecreaseButton"),
+                (TemplatedControl.TemplateProperty, TrackPart("RfAccentBrush")));
+            Add(x => x.OfType<Slider>().Template().OfType<RepeatButton>().Name("PART_IncreaseButton"),
+                (TemplatedControl.TemplateProperty, TrackPart("RfTrackBrush")));
+            Add(x => x.OfType<Slider>().Template().OfType<Thumb>().Name("thumb"),
+                (TemplatedControl.TemplateProperty, ThumbTemplate()), (Layoutable.WidthProperty, 14.0),
+                (Visual.RenderTransformProperty, new ScaleTransform(1, 1)));
             // The Track stretches the thumb to its full height, so the dot is a fixed-size child;
             // hover/drag enlarge it with a transform instead of relayout.
-            styles.Add(new Style(x => x.OfType<Slider>().Class(":pointerover").Template().OfType<Thumb>().Name("thumb"))
-            {
-                Setters = { new Setter(Visual.RenderTransformProperty, new ScaleTransform(1.2, 1.2)) },
-            });
-            styles.Add(new Style(x => x.OfType<Slider>().Class(":pressed").Template().OfType<Thumb>().Name("thumb"))
-            {
-                Setters = { new Setter(Visual.RenderTransformProperty, new ScaleTransform(1.3, 1.3)) },
-            });
-            styles.Add(new Style(x => x.OfType<Slider>().Class(":disabled"))
-            {
-                Setters = { new Setter(Visual.OpacityProperty, 0.45) },
-            });
+            Add(x => x.OfType<Slider>().Class(":pointerover").Template().OfType<Thumb>().Name("thumb"),
+                (Visual.RenderTransformProperty, new ScaleTransform(1.2, 1.2)));
+            Add(x => x.OfType<Slider>().Class(":pressed").Template().OfType<Thumb>().Name("thumb"),
+                (Visual.RenderTransformProperty, new ScaleTransform(1.3, 1.3)));
+            Add(x => x.OfType<Slider>().Class(":disabled"), (Visual.OpacityProperty, 0.45));
 
             // ---- standard buttons and fields: one height, content centred both ways ----
-            styles.Add(new Style(x => x.OfType<Button>())
-            {
-                Setters =
-                {
-                    new Setter(Layoutable.MinHeightProperty, FieldHeight),
-                    new Setter(ContentControl.HorizontalContentAlignmentProperty, HorizontalAlignment.Center),
-                    new Setter(ContentControl.VerticalContentAlignmentProperty, VerticalAlignment.Center),
-                },
-            });
-            styles.Add(new Style(x => x.OfType<TextBox>())
-            {
-                Setters = { new Setter(TextBox.VerticalContentAlignmentProperty, VerticalAlignment.Center) },
-            });
-            styles.Add(new Style(x => x.OfType<ComboBox>())
-            {
-                Setters = { new Setter(ComboBox.VerticalContentAlignmentProperty, VerticalAlignment.Center) },
-            });
-            styles.Add(new Style(x => x.OfType<CheckBox>())
-            {
-                Setters =
-                {
-                    new Setter(ContentControl.VerticalContentAlignmentProperty, VerticalAlignment.Center),
-                    new Setter(Layoutable.MinHeightProperty, FieldHeight),
-                },
-            });
-            styles.Add(new Style(x => x.OfType<RadioButton>())
-            {
-                Setters =
-                {
-                    new Setter(ContentControl.VerticalContentAlignmentProperty, VerticalAlignment.Center),
-                    new Setter(Layoutable.MinHeightProperty, FieldHeight),
-                },
-            });
+            Add(x => x.OfType<Button>(),
+                (Layoutable.MinHeightProperty, FieldHeight), (ContentControl.HorizontalContentAlignmentProperty, HorizontalAlignment.Center),
+                (ContentControl.VerticalContentAlignmentProperty, VerticalAlignment.Center));
+            Add(x => x.OfType<TextBox>(), (TextBox.VerticalContentAlignmentProperty, VerticalAlignment.Center));
+            Add(x => x.OfType<ComboBox>(), (ComboBox.VerticalContentAlignmentProperty, VerticalAlignment.Center));
+            Add(x => x.OfType<CheckBox>(),
+                (ContentControl.VerticalContentAlignmentProperty, VerticalAlignment.Center), (Layoutable.MinHeightProperty, FieldHeight));
+            Add(x => x.OfType<RadioButton>(),
+                (ContentControl.VerticalContentAlignmentProperty, VerticalAlignment.Center), (Layoutable.MinHeightProperty, FieldHeight));
 
             // ---- flat icon buttons (layer cards) ----
-            styles.Add(new Style(x => x.OfType<Button>().Class("icon"))
-            {
-                Setters =
-                {
-                    new Setter(Layoutable.MinHeightProperty, 0.0),
-                    new Setter(TemplatedControl.BackgroundProperty, Brushes.Transparent),
-                    new Setter(TemplatedControl.BorderThicknessProperty, new Thickness(0)),
-                    new Setter(TemplatedControl.PaddingProperty, new Thickness(0)),
-                    new Setter(TextElement.FontSizeProperty, 11.0),
-                    new Setter(Layoutable.WidthProperty, 22.0),
-                    new Setter(Layoutable.HeightProperty, 22.0),
-                    new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(6)),
-                    new Setter(TemplatedControl.ForegroundProperty, new DynamicResourceExtension("RfIconBrush")),
-                },
-            });
-            // Fluent paints hover/pressed/disabled on the template's presenter; restyle all three there.
-            styles.Add(new Style(x => x.OfType<Button>().Class("icon").Template().OfType<ContentPresenter>().Name("PART_ContentPresenter"))
-            {
-                Setters =
-                {
-                    new Setter(Animatable.TransitionsProperty, new Transitions
-                    {
-                        new BrushTransition { Property = ContentPresenter.BackgroundProperty, Duration = TimeSpan.FromMilliseconds(110) },
-                    }),
-                },
-            });
-            styles.Add(new Style(x => x.OfType<Button>().Class("icon").Class(":pointerover").Template().OfType<ContentPresenter>().Name("PART_ContentPresenter"))
-            {
-                Setters =
-                {
-                    new Setter(ContentPresenter.BackgroundProperty, new DynamicResourceExtension("RfIconHoverBackground")),
-                    new Setter(ContentPresenter.ForegroundProperty, new DynamicResourceExtension("RfIconHoverBrush")),
-                    new Setter(ContentPresenter.BorderBrushProperty, Brushes.Transparent),
-                },
-            });
-            styles.Add(new Style(x => x.OfType<Button>().Class("icon").Class(":pressed").Template().OfType<ContentPresenter>().Name("PART_ContentPresenter"))
-            {
-                Setters =
-                {
-                    new Setter(ContentPresenter.BackgroundProperty, new DynamicResourceExtension("RfIconPressedBackground")),
-                    new Setter(ContentPresenter.ForegroundProperty, new DynamicResourceExtension("RfAccentBrush")),
-                },
-            });
-            styles.Add(new Style(x => x.OfType<Button>().Class("icon").Class(":disabled").Template().OfType<ContentPresenter>().Name("PART_ContentPresenter"))
-            {
-                Setters =
-                {
-                    new Setter(ContentPresenter.BackgroundProperty, Brushes.Transparent),
-                    new Setter(ContentPresenter.ForegroundProperty, new DynamicResourceExtension("RfIconBrush")),
-                },
-            });
-            styles.Add(new Style(x => x.OfType<Button>().Class("icon").Class(":disabled"))
-            {
-                Setters = { new Setter(Visual.OpacityProperty, 0.28) },
-            });
-            styles.Add(new Style(x => x.OfType<Button>().Class("icon").Class(":pressed"))
-            {
-                Setters = { new Setter(Visual.RenderTransformProperty, new ScaleTransform(0.92, 0.92)) },
-            });
+            Add(x => x.OfType<Button>().Class("icon"),
+                (Layoutable.MinHeightProperty, 0.0), (TemplatedControl.BackgroundProperty, Brushes.Transparent),
+                (TemplatedControl.BorderThicknessProperty, new Thickness(0)), (TemplatedControl.PaddingProperty, new Thickness(0)),
+                (TextElement.FontSizeProperty, 11.0), (Layoutable.WidthProperty, 22.0), (Layoutable.HeightProperty, 22.0),
+                (TemplatedControl.CornerRadiusProperty, new CornerRadius(6)), (TemplatedControl.ForegroundProperty, Res("RfIconBrush")));
+            Add(x => x.OfType<Button>().Class("icon").Presenter(), (Animatable.TransitionsProperty, Fade(ContentPresenter.BackgroundProperty, 110)));
+            Add(x => x.OfType<Button>().Class("icon").Class(":pointerover").Presenter(),
+                (ContentPresenter.BackgroundProperty, Res("RfIconHoverBackground")), (ContentPresenter.ForegroundProperty, Res("RfIconHoverBrush")),
+                (ContentPresenter.BorderBrushProperty, Brushes.Transparent));
+            Add(x => x.OfType<Button>().Class("icon").Class(":pressed").Presenter(),
+                (ContentPresenter.BackgroundProperty, Res("RfIconPressedBackground")), (ContentPresenter.ForegroundProperty, Res("RfAccentBrush")));
+            Add(x => x.OfType<Button>().Class("icon").Class(":disabled").Presenter(),
+                (ContentPresenter.BackgroundProperty, Brushes.Transparent), (ContentPresenter.ForegroundProperty, Res("RfIconBrush")));
+            Add(x => x.OfType<Button>().Class("icon").Class(":disabled"), (Visual.OpacityProperty, 0.28));
+            Add(x => x.OfType<Button>().Class("icon").Class(":pressed"), (Visual.RenderTransformProperty, new ScaleTransform(0.92, 0.92)));
+
+            // ---- map tools: larger icon buttons, tinted while their tool is active ----
+            Add(x => x.OfType<Button>().Class("icon").Class("tool"), (Layoutable.WidthProperty, 32.0), (Layoutable.HeightProperty, 32.0));
+            Add(x => x.OfType<Button>().Class("icon").Class("tool").Class("active").Presenter(),
+                (ContentPresenter.BackgroundProperty, Res("RfCardActiveBrush")), (ContentPresenter.ForegroundProperty, Res("RfAccentBrush")));
+
+            // ---- cards floating over the map: tool strip, tool bars, busy message ----
+            Add(x => x.OfType<Border>().Class("floating"),
+                (Border.BackgroundProperty, Res("RfPanelBrush")), (Border.BorderBrushProperty, Res("RfBorderBrush")),
+                (Border.BorderThicknessProperty, new Thickness(1)), (Border.CornerRadiusProperty, new CornerRadius(10)),
+                (Border.BoxShadowProperty, BoxShadows.Parse("0 3 12 0 #38000000")));
 
             // ---- ghost buttons ("+ Add layer…"): an outline matching the cards, filled only on hover ----
-            styles.Add(new Style(x => x.OfType<Button>().Class("ghost"))
-            {
-                Setters =
-                {
-                    new Setter(TemplatedControl.BackgroundProperty, Brushes.Transparent),
-                    new Setter(TemplatedControl.BorderThicknessProperty, new Thickness(1)),
-                    new Setter(TemplatedControl.BorderBrushProperty, new DynamicResourceExtension("RfBorderBrush")),
-                    new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(8)),
-                    new Setter(TemplatedControl.ForegroundProperty, new DynamicResourceExtension("RfIconBrush")),
-                    new Setter(Layoutable.MinHeightProperty, 30.0),
-                },
-            });
-            styles.Add(new Style(x => x.OfType<Button>().Class("ghost").Class(":pointerover").Template().OfType<ContentPresenter>().Name("PART_ContentPresenter"))
-            {
-                Setters =
-                {
-                    new Setter(ContentPresenter.BackgroundProperty, new DynamicResourceExtension("RfCardHoverBrush")),
-                    new Setter(ContentPresenter.BorderBrushProperty, new DynamicResourceExtension("RfBorderBrush")),
-                    new Setter(ContentPresenter.ForegroundProperty, new DynamicResourceExtension("RfIconHoverBrush")),
-                },
-            });
+            Add(x => x.OfType<Button>().Class("ghost"),
+                (TemplatedControl.BackgroundProperty, Brushes.Transparent), (TemplatedControl.BorderThicknessProperty, new Thickness(1)),
+                (TemplatedControl.BorderBrushProperty, Res("RfBorderBrush")), (TemplatedControl.CornerRadiusProperty, new CornerRadius(8)),
+                (TemplatedControl.ForegroundProperty, Res("RfIconBrush")), (Layoutable.MinHeightProperty, 30.0));
+            Add(x => x.OfType<Button>().Class("ghost").Class(":pointerover").Presenter(),
+                (ContentPresenter.BackgroundProperty, Res("RfCardHoverBrush")), (ContentPresenter.BorderBrushProperty, Res("RfBorderBrush")),
+                (ContentPresenter.ForegroundProperty, Res("RfIconHoverBrush")));
 
             // ---- layer cards: the whole card lights up under the pointer; the active one keeps its accent ----
-            styles.Add(new Style(x => x.OfType<Border>().Class("layerCard"))
-            {
-                Setters =
-                {
-                    new Setter(Border.BackgroundProperty, new DynamicResourceExtension("RfCardBrush")),
-                    new Setter(Border.BorderBrushProperty, Brushes.Transparent),
-                    new Setter(Animatable.TransitionsProperty, new Transitions
-                    {
-                        new BrushTransition { Property = Border.BackgroundProperty, Duration = TimeSpan.FromMilliseconds(120) },
-                    }),
-                },
-            });
-            styles.Add(new Style(x => x.OfType<Border>().Class("layerCard").Class(":pointerover"))
-            {
-                Setters = { new Setter(Border.BackgroundProperty, new DynamicResourceExtension("RfCardHoverBrush")) },
-            });
-            styles.Add(new Style(x => x.OfType<Border>().Class("layerCard").Class("active"))
-            {
-                Setters =
-                {
-                    new Setter(Border.BackgroundProperty, new DynamicResourceExtension("RfCardActiveBrush")),
-                    new Setter(Border.BorderBrushProperty, new DynamicResourceExtension("RfAccentBrush")),
-                },
-            });
-            styles.Add(new Style(x => x.OfType<Border>().Class("layerCard").Class("active").Class(":pointerover"))
-            {
-                Setters = { new Setter(Border.BackgroundProperty, new DynamicResourceExtension("RfCardActiveHoverBrush")) },
-            });
+            Add(x => x.OfType<Border>().Class("layerCard"),
+                (Border.BackgroundProperty, Res("RfCardBrush")), (Border.BorderBrushProperty, Brushes.Transparent),
+                (Animatable.TransitionsProperty, Fade(Border.BackgroundProperty, 120)));
+            Add(x => x.OfType<Border>().Class("layerCard").Class(":pointerover"), (Border.BackgroundProperty, Res("RfCardHoverBrush")));
+            Add(x => x.OfType<Border>().Class("layerCard").Class("active"),
+                (Border.BackgroundProperty, Res("RfCardActiveBrush")), (Border.BorderBrushProperty, Res("RfAccentBrush")));
+            Add(x => x.OfType<Border>().Class("layerCard").Class("active").Class(":pointerover"),
+                (Border.BackgroundProperty, Res("RfCardActiveHoverBrush")));
 
             // ---- macOS title-bar buttons (sidebar toggles): borderless, hover-only background ----
-            styles.Add(new Style(x => x.OfType<Button>().Class("titlebar"))
-            {
-                Setters =
-                {
-                    new Setter(TemplatedControl.BackgroundProperty, Brushes.Transparent),
-                    new Setter(TemplatedControl.BorderThicknessProperty, new Thickness(0)),
-                    new Setter(TemplatedControl.PaddingProperty, new Thickness(0)),
-                    new Setter(Layoutable.WidthProperty, 30.0),
-                    new Setter(Layoutable.HeightProperty, 28.0),
-                    new Setter(Layoutable.VerticalAlignmentProperty, VerticalAlignment.Center),
-                    new Setter(ContentControl.HorizontalContentAlignmentProperty, HorizontalAlignment.Center),
-                    new Setter(ContentControl.VerticalContentAlignmentProperty, VerticalAlignment.Center),
-                    new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(6)),
-                },
-            });
+            Add(x => x.OfType<Button>().Class("titlebar"),
+                (TemplatedControl.BackgroundProperty, Brushes.Transparent), (TemplatedControl.BorderThicknessProperty, new Thickness(0)),
+                (TemplatedControl.PaddingProperty, new Thickness(0)), (Layoutable.WidthProperty, 30.0), (Layoutable.HeightProperty, 28.0),
+                (Layoutable.VerticalAlignmentProperty, VerticalAlignment.Center),
+                (ContentControl.HorizontalContentAlignmentProperty, HorizontalAlignment.Center),
+                (ContentControl.VerticalContentAlignmentProperty, VerticalAlignment.Center),
+                (TemplatedControl.CornerRadiusProperty, new CornerRadius(6)));
 
             // ---- fields: a soft accent halo around the focused field (the border itself turns accent via the resources) ----
-            styles.Add(new Style(x => x.OfType<TextBox>().Class(":focus").Template().OfType<Border>().Name("PART_BorderElement"))
-            {
-                Setters = { new Setter(Border.BoxShadowProperty, new DynamicResourceExtension("RfFocusRing")) },
-            });
-            styles.Add(new Style(x => x.OfType<TextBox>().Template().OfType<Border>().Name("PART_BorderElement"))
-            {
-                Setters =
-                {
-                    new Setter(Animatable.TransitionsProperty, new Transitions
-                    {
-                        new BrushTransition { Property = Border.BorderBrushProperty, Duration = TimeSpan.FromMilliseconds(120) },
-                    }),
-                },
-            });
+            Add(x => x.OfType<TextBox>().Class(":focus").Template().OfType<Border>().Name("PART_BorderElement"),
+                (Border.BoxShadowProperty, Res("RfFocusRing")));
+            Add(x => x.OfType<TextBox>().Template().OfType<Border>().Name("PART_BorderElement"),
+                (Animatable.TransitionsProperty, Fade(Border.BorderBrushProperty, 120)));
 
             // ---- numeric inputs: one field with the digits centred and slim stacked chevrons inside ----
             // Fluent draws two 34 px ▲▼ tiles beside the box, which left e.g. 12 px for the digits of
             // an 80 px R/G/B box; here the spinner is a 16 px column the field itself owns.
-            styles.Add(new Style(x => x.OfType<NumericUpDown>())
-            {
-                Setters =
-                {
-                    new Setter(NumericUpDown.TextAlignmentProperty, TextAlignment.Center),
-                    new Setter(NumericUpDown.VerticalContentAlignmentProperty, VerticalAlignment.Center),
-                    new Setter(TextElement.FontFeaturesProperty, new FontFeatureCollection { FontFeature.Parse("tnum") }),
-                },
-            });
-            styles.Add(new Style(x => x.OfType<NumericUpDown>().Template().OfType<TextBox>().Name("PART_TextBox"))
-            {
-                Setters =
-                {
-                    new Setter(TextBox.TextAlignmentProperty, TextAlignment.Center),
-                    new Setter(TextBox.VerticalContentAlignmentProperty, VerticalAlignment.Center),
-                },
-            });
+            Add(x => x.OfType<NumericUpDown>(),
+                (NumericUpDown.TextAlignmentProperty, TextAlignment.Center),
+                (NumericUpDown.VerticalContentAlignmentProperty, VerticalAlignment.Center),
+                (TextElement.FontFeaturesProperty, AppTheme.TabularDigits));
+            Add(x => x.OfType<NumericUpDown>().Template().OfType<TextBox>().Name("PART_TextBox"),
+                (TextBox.TextAlignmentProperty, TextAlignment.Center), (TextBox.VerticalContentAlignmentProperty, VerticalAlignment.Center));
             // The inner text box draws nothing of its own: the spinner's border is the field.
             foreach (var state in new[] { ":focus", ":pointerover", ":disabled" })
             {
-                styles.Add(new Style(x => x.OfType<NumericUpDown>().Template().OfType<TextBox>().Name("PART_TextBox").Class(state).Template().OfType<Border>().Name("PART_BorderElement"))
-                {
-                    Setters =
-                    {
-                        new Setter(Border.BackgroundProperty, Brushes.Transparent),
-                        new Setter(Border.BorderBrushProperty, Brushes.Transparent),
-                        new Setter(Border.BoxShadowProperty, default(BoxShadows)),
-                    },
-                });
+                Add(x => x.OfType<NumericUpDown>().Template().OfType<TextBox>().Name("PART_TextBox").Class(state).Template().OfType<Border>().Name("PART_BorderElement"),
+                    (Border.BackgroundProperty, Brushes.Transparent), (Border.BorderBrushProperty, Brushes.Transparent),
+                    (Border.BoxShadowProperty, default(BoxShadows)));
             }
-            styles.Add(new Style(x => x.OfType<ButtonSpinner>())
-            {
-                Setters = { new Setter(TemplatedControl.TemplateProperty, SpinnerTemplate()) },
-            });
-            styles.Add(new Style(x => x.OfType<ButtonSpinner>().Class(":pointerover"))
-            {
-                Setters = { new Setter(TemplatedControl.BorderBrushProperty, new DynamicResourceExtension("RfFieldBorderHoverBrush")) },
-            });
-            styles.Add(new Style(x => x.OfType<ButtonSpinner>().Class(":focus-within"))
-            {
-                Setters = { new Setter(TemplatedControl.BorderBrushProperty, new DynamicResourceExtension("RfAccentBrush")) },
-            });
-            styles.Add(new Style(x => x.OfType<ButtonSpinner>().Class(":focus-within").Template().OfType<Border>().Name("RfSpinnerBorder"))
-            {
-                Setters = { new Setter(Border.BoxShadowProperty, new DynamicResourceExtension("RfFocusRing")) },
-            });
-            styles.Add(new Style(x => x.OfType<RepeatButton>().Class("rf-spin"))
-            {
-                Setters =
-                {
-                    new Setter(TemplatedControl.BackgroundProperty, Brushes.Transparent),
-                    new Setter(TemplatedControl.BorderThicknessProperty, new Thickness(0)),
-                    new Setter(TemplatedControl.PaddingProperty, new Thickness(0)),
-                    new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(3)),
-                    new Setter(Layoutable.MinHeightProperty, 0.0),
-                    new Setter(Layoutable.MinWidthProperty, 0.0),
-                    new Setter(TemplatedControl.ForegroundProperty, new DynamicResourceExtension("RfIconBrush")),
-                },
-            });
-            styles.Add(new Style(x => x.OfType<RepeatButton>().Class("rf-spin").Class(":pointerover").Template().OfType<ContentPresenter>().Name("PART_ContentPresenter"))
-            {
-                Setters =
-                {
-                    new Setter(ContentPresenter.BackgroundProperty, new DynamicResourceExtension("RfIconHoverBackground")),
-                    new Setter(ContentPresenter.BorderBrushProperty, Brushes.Transparent),
-                    new Setter(ContentPresenter.ForegroundProperty, new DynamicResourceExtension("RfAccentBrush")),
-                },
-            });
-            styles.Add(new Style(x => x.OfType<RepeatButton>().Class("rf-spin").Class(":pressed").Template().OfType<ContentPresenter>().Name("PART_ContentPresenter"))
-            {
-                Setters =
-                {
-                    new Setter(ContentPresenter.BackgroundProperty, new DynamicResourceExtension("RfIconPressedBackground")),
-                    new Setter(ContentPresenter.ForegroundProperty, new DynamicResourceExtension("RfAccentBrush")),
-                },
-            });
+            Add(x => x.OfType<ButtonSpinner>(), (TemplatedControl.TemplateProperty, SpinnerTemplate()));
+            Add(x => x.OfType<ButtonSpinner>().Class(":pointerover"), (TemplatedControl.BorderBrushProperty, Res("RfFieldBorderHoverBrush")));
+            Add(x => x.OfType<ButtonSpinner>().Class(":focus-within"), (TemplatedControl.BorderBrushProperty, Res("RfAccentBrush")));
+            Add(x => x.OfType<ButtonSpinner>().Class(":focus-within").Template().OfType<Border>().Name("RfSpinnerBorder"),
+                (Border.BoxShadowProperty, Res("RfFocusRing")));
+            Add(x => x.OfType<RepeatButton>().Class("rf-spin"),
+                (TemplatedControl.BackgroundProperty, Brushes.Transparent), (TemplatedControl.BorderThicknessProperty, new Thickness(0)),
+                (TemplatedControl.PaddingProperty, new Thickness(0)), (TemplatedControl.CornerRadiusProperty, new CornerRadius(3)),
+                (Layoutable.MinHeightProperty, 0.0), (Layoutable.MinWidthProperty, 0.0), (TemplatedControl.ForegroundProperty, Res("RfIconBrush")));
+            Add(x => x.OfType<RepeatButton>().Class("rf-spin").Class(":pointerover").Presenter(),
+                (ContentPresenter.BackgroundProperty, Res("RfIconHoverBackground")), (ContentPresenter.BorderBrushProperty, Brushes.Transparent),
+                (ContentPresenter.ForegroundProperty, Res("RfAccentBrush")));
+            Add(x => x.OfType<RepeatButton>().Class("rf-spin").Class(":pressed").Presenter(),
+                (ContentPresenter.BackgroundProperty, Res("RfIconPressedBackground")), (ContentPresenter.ForegroundProperty, Res("RfAccentBrush")));
             // A chevron at its limit (e.g. ▼ at the minimum) fades out instead of turning into a grey box.
-            styles.Add(new Style(x => x.OfType<RepeatButton>().Class("rf-spin").Class(":disabled").Template().OfType<ContentPresenter>().Name("PART_ContentPresenter"))
-            {
-                Setters = { new Setter(ContentPresenter.BackgroundProperty, Brushes.Transparent) },
-            });
-            styles.Add(new Style(x => x.OfType<RepeatButton>().Class("rf-spin").Class(":disabled"))
-            {
-                Setters = { new Setter(Visual.OpacityProperty, 0.3) },
-            });
+            Add(x => x.OfType<RepeatButton>().Class("rf-spin").Class(":disabled").Presenter(),
+                (ContentPresenter.BackgroundProperty, Brushes.Transparent));
+            Add(x => x.OfType<RepeatButton>().Class("rf-spin").Class(":disabled"), (Visual.OpacityProperty, 0.3));
 
             // ---- segmented tab strip (the Analysis panel): pills instead of headers with a pipe ----
-            styles.Add(new Style(x => x.OfType<TabControl>().Class("segmented").Descendant().OfType<TabItem>())
-            {
-                Setters =
-                {
-                    new Setter(TextElement.FontSizeProperty, AppTheme.FontCaption + 0.5),
-                    new Setter(Layoutable.MinHeightProperty, 26.0),
-                    new Setter(TemplatedControl.PaddingProperty, new Thickness(8, 3)),
-                    new Setter(Layoutable.MarginProperty, new Thickness(0)),
-                    new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(6)),
-                    new Setter(ContentControl.HorizontalContentAlignmentProperty, HorizontalAlignment.Center),
-                    new Setter(TemplatedControl.ForegroundProperty, new DynamicResourceExtension("RfIconBrush")),
-                    new Setter(TextElement.FontWeightProperty, FontWeight.Medium),
-                },
-            });
-            styles.Add(new Style(x => x.OfType<TabControl>().Class("segmented").Descendant().OfType<TabItem>().Class(":selected"))
-            {
-                Setters =
-                {
-                    new Setter(TemplatedControl.BackgroundProperty, new DynamicResourceExtension("RfCardActiveBrush")),
-                    new Setter(TemplatedControl.ForegroundProperty, new DynamicResourceExtension("RfAccentBrush")),
-                    new Setter(TextElement.FontWeightProperty, FontWeight.SemiBold),
-                },
-            });
-            styles.Add(new Style(x => x.OfType<TabControl>().Class("segmented").Descendant().OfType<TabItem>().Class(":selected").Template().OfType<Border>().Name("PART_SelectedPipe"))
-            {
-                Setters = { new Setter(Visual.IsVisibleProperty, false) },
-            });
-            styles.Add(new Style(x => x.OfType<TabControl>().Class("segmented").Descendant().OfType<TabItem>().Class(":pointerover").Template().OfType<Border>().Name("PART_LayoutRoot"))
-            {
-                Setters =
-                {
-                    new Setter(Border.BackgroundProperty, new DynamicResourceExtension("RfCardHoverBrush")),
-                    new Setter(TextElement.ForegroundProperty, new DynamicResourceExtension("RfIconHoverBrush")),
-                },
-            });
-            styles.Add(new Style(x => x.OfType<TabControl>().Class("segmented").Descendant().OfType<TabItem>().Class(":selected").Class(":pointerover").Template().OfType<Border>().Name("PART_LayoutRoot"))
-            {
-                Setters =
-                {
-                    new Setter(Border.BackgroundProperty, new DynamicResourceExtension("RfCardActiveHoverBrush")),
-                    new Setter(TextElement.ForegroundProperty, new DynamicResourceExtension("RfAccentBrush")),
-                },
-            });
+            Add(x => x.OfType<TabControl>().Class("segmented").Descendant().OfType<TabItem>(),
+                (TextElement.FontSizeProperty, AppTheme.FontCaption + 0.5), (Layoutable.MinHeightProperty, 26.0),
+                (TemplatedControl.PaddingProperty, new Thickness(4, 3)), (Layoutable.MarginProperty, new Thickness(0)),
+                (TemplatedControl.CornerRadiusProperty, new CornerRadius(6)),
+                (ContentControl.HorizontalContentAlignmentProperty, HorizontalAlignment.Center),
+                (TemplatedControl.ForegroundProperty, Res("RfIconBrush")), (TextElement.FontWeightProperty, FontWeight.Medium));
+            Add(x => x.OfType<TabControl>().Class("segmented").Descendant().OfType<TabItem>().Class(":selected"),
+                (TemplatedControl.BackgroundProperty, Res("RfCardActiveBrush")), (TemplatedControl.ForegroundProperty, Res("RfAccentBrush")),
+                (TextElement.FontWeightProperty, FontWeight.SemiBold));
+            Add(x => x.OfType<TabControl>().Class("segmented").Descendant().OfType<TabItem>().Class(":selected").Template().OfType<Border>().Name("PART_SelectedPipe"),
+                (Visual.IsVisibleProperty, false));
+            Add(x => x.OfType<TabControl>().Class("segmented").Descendant().OfType<TabItem>().Class(":pointerover").Template().OfType<Border>().Name("PART_LayoutRoot"),
+                (Border.BackgroundProperty, Res("RfCardHoverBrush")), (TextElement.ForegroundProperty, Res("RfIconHoverBrush")));
+            Add(x => x.OfType<TabControl>().Class("segmented").Descendant().OfType<TabItem>().Class(":selected").Class(":pointerover").Template().OfType<Border>().Name("PART_LayoutRoot"),
+                (Border.BackgroundProperty, Res("RfCardActiveHoverBrush")), (TextElement.ForegroundProperty, Res("RfAccentBrush")));
 
             // ---- list rows everywhere: comfortable height, rounded selection, text centred vertically ----
-            styles.Add(new Style(x => x.OfType<ListBoxItem>())
-            {
-                Setters =
-                {
-                    new Setter(TemplatedControl.PaddingProperty, new Thickness(10, 5)),
-                    new Setter(ContentControl.VerticalContentAlignmentProperty, VerticalAlignment.Center),
-                    new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(6)),
-                },
-            });
-            styles.Add(new Style(x => x.OfType<ListBoxItem>().Template().OfType<ContentPresenter>().Name("PART_ContentPresenter"))
-            {
-                Setters = { new Setter(ContentPresenter.CornerRadiusProperty, new CornerRadius(6)) },
-            });
+            Add(x => x.OfType<ListBoxItem>(),
+                (TemplatedControl.PaddingProperty, new Thickness(10, 5)), (ContentControl.VerticalContentAlignmentProperty, VerticalAlignment.Center),
+                (TemplatedControl.CornerRadiusProperty, new CornerRadius(6)));
+            Add(x => x.OfType<ListBoxItem>().Presenter(), (ContentPresenter.CornerRadiusProperty, new CornerRadius(6)));
 
             // ---- segmented control (ListBox.segmented): a recessed track with a raised thumb on the choice ----
-            styles.Add(new Style(x => x.OfType<ListBox>().Class("segmented"))
-            {
-                Setters =
-                {
-                    new Setter(TemplatedControl.BackgroundProperty, new DynamicResourceExtension("RfCardBrush")),
-                    new Setter(TemplatedControl.BorderThicknessProperty, new Thickness(0)),
-                    new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(8)),
-                    new Setter(TemplatedControl.PaddingProperty, new Thickness(2)),
-                },
-            });
-            styles.Add(new Style(x => x.OfType<ListBox>().Class("segmented").Descendant().OfType<ListBoxItem>())
-            {
-                Setters =
-                {
-                    new Setter(TemplatedControl.PaddingProperty, new Thickness(6, 4)),
-                    new Setter(Layoutable.MinHeightProperty, 0.0),
-                    new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(6)),
-                    new Setter(ContentControl.HorizontalContentAlignmentProperty, HorizontalAlignment.Center),
-                    new Setter(TextElement.FontSizeProperty, AppTheme.FontCaption + 0.5),
-                    new Setter(TextElement.FontWeightProperty, FontWeight.Medium),
-                    new Setter(TemplatedControl.ForegroundProperty, new DynamicResourceExtension("RfIconBrush")),
-                },
-            });
-            styles.Add(new Style(x => x.OfType<ListBox>().Class("segmented").Descendant().OfType<ListBoxItem>().Template().OfType<ContentPresenter>().Name("PART_ContentPresenter"))
-            {
-                Setters =
-                {
-                    new Setter(ContentPresenter.CornerRadiusProperty, new CornerRadius(6)),
-                    new Setter(Animatable.TransitionsProperty, new Transitions
-                    {
-                        new BrushTransition { Property = ContentPresenter.BackgroundProperty, Duration = TimeSpan.FromMilliseconds(140) },
-                    }),
-                },
-            });
+            Add(x => x.OfType<ListBox>().Class("segmented"),
+                (TemplatedControl.BackgroundProperty, Res("RfCardBrush")), (TemplatedControl.BorderThicknessProperty, new Thickness(0)),
+                (TemplatedControl.CornerRadiusProperty, new CornerRadius(8)), (TemplatedControl.PaddingProperty, new Thickness(2)));
+            Add(x => x.OfType<ListBox>().Class("segmented").Descendant().OfType<ListBoxItem>(),
+                (TemplatedControl.PaddingProperty, new Thickness(6, 4)), (Layoutable.MinHeightProperty, 0.0),
+                (TemplatedControl.CornerRadiusProperty, new CornerRadius(6)),
+                (ContentControl.HorizontalContentAlignmentProperty, HorizontalAlignment.Center),
+                (TextElement.FontSizeProperty, AppTheme.FontCaption + 0.5), (TextElement.FontWeightProperty, FontWeight.Medium),
+                (TemplatedControl.ForegroundProperty, Res("RfIconBrush")));
+            Add(x => x.OfType<ListBox>().Class("segmented").Descendant().OfType<ListBoxItem>().Presenter(),
+                (ContentPresenter.CornerRadiusProperty, new CornerRadius(6)),
+                (Animatable.TransitionsProperty, Fade(ContentPresenter.BackgroundProperty, 140)));
             foreach (var state in new[] { ":pointerover", ":pressed" })
             {
-                styles.Add(new Style(x => x.OfType<ListBox>().Class("segmented").Descendant().OfType<ListBoxItem>().Class(state).Template().OfType<ContentPresenter>().Name("PART_ContentPresenter"))
-                {
-                    Setters =
-                    {
-                        new Setter(ContentPresenter.BackgroundProperty, new DynamicResourceExtension("RfIconHoverBackground")),
-                        new Setter(ContentPresenter.ForegroundProperty, new DynamicResourceExtension("RfIconHoverBrush")),
-                    },
-                });
+                Add(x => x.OfType<ListBox>().Class("segmented").Descendant().OfType<ListBoxItem>().Class(state).Presenter(),
+                    (ContentPresenter.BackgroundProperty, Res("RfIconHoverBackground")),
+                    (ContentPresenter.ForegroundProperty, Res("RfIconHoverBrush")));
             }
             // Fluent restyles a selected item separately when hovered, pressed or focused; cover each combination.
             foreach (var state in new[] { ":selected", ":pointerover", ":pressed", ":focus" })
             {
-                styles.Add(new Style(x => x.OfType<ListBox>().Class("segmented").Descendant().OfType<ListBoxItem>().Class(":selected")
-                    .Class(state).Template().OfType<ContentPresenter>().Name("PART_ContentPresenter"))
-                {
-                    Setters =
-                    {
-                        new Setter(ContentPresenter.ForegroundProperty, new DynamicResourceExtension("RfTextPrimaryBrush")),
-                        new Setter(ContentPresenter.BoxShadowProperty, BoxShadows.Parse("0 1 2 0 #33000000")),
-                    },
-                });
+                Add(x => x.OfType<ListBox>().Class("segmented").Descendant().OfType<ListBoxItem>().Class(":selected").Class(state).Presenter(),
+                    (ContentPresenter.ForegroundProperty, Res("RfTextPrimaryBrush")),
+                    (ContentPresenter.BoxShadowProperty, BoxShadows.Parse("0 1 2 0 #33000000")));
             }
-            styles.Add(new Style(x => x.OfType<ListBox>().Class("segmented").Descendant().OfType<ListBoxItem>().Class(":selected"))
-            {
-                Setters = { new Setter(TextElement.FontWeightProperty, FontWeight.SemiBold) },
-            });
+            Add(x => x.OfType<ListBox>().Class("segmented").Descendant().OfType<ListBoxItem>().Class(":selected"),
+                (TextElement.FontWeightProperty, FontWeight.SemiBold));
 
             // ---- chips: compact preset buttons ----
-            styles.Add(new Style(x => x.OfType<Button>().Class("chip"))
-            {
-                Setters =
-                {
-                    new Setter(TemplatedControl.PaddingProperty, new Thickness(0, 2)),
-                    new Setter(Layoutable.MinHeightProperty, 22.0),
-                    new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(11)),
-                    new Setter(TextElement.FontSizeProperty, AppTheme.FontCaption),
-                    new Setter(TextElement.FontFeaturesProperty, new FontFeatureCollection { FontFeature.Parse("tnum") }),
-                },
-            });
-            styles.Add(new Style(x => x.OfType<Button>().Class("chip").Class(":pointerover").Template().OfType<ContentPresenter>().Name("PART_ContentPresenter"))
-            {
-                Setters =
-                {
-                    new Setter(ContentPresenter.BorderBrushProperty, new DynamicResourceExtension("RfAccentBrush")),
-                    new Setter(ContentPresenter.ForegroundProperty, new DynamicResourceExtension("RfAccentBrush")),
-                },
-            });
+            Add(x => x.OfType<Button>().Class("chip"),
+                (TemplatedControl.PaddingProperty, new Thickness(0, 2)), (Layoutable.MinHeightProperty, 22.0),
+                (TemplatedControl.CornerRadiusProperty, new CornerRadius(11)), (TextElement.FontSizeProperty, AppTheme.FontCaption),
+                (TextElement.FontFeaturesProperty, AppTheme.TabularDigits));
+            Add(x => x.OfType<Button>().Class("chip").Class(":pointerover").Presenter(),
+                (ContentPresenter.BorderBrushProperty, Res("RfAccentBrush")), (ContentPresenter.ForegroundProperty, Res("RfAccentBrush")));
 
             // ---- disclosure: a borderless "› More options" toggle ----
-            styles.Add(new Style(x => x.OfType<Button>().Class("disclosure"))
-            {
-                Setters =
-                {
-                    new Setter(TemplatedControl.BackgroundProperty, Brushes.Transparent),
-                    new Setter(TemplatedControl.BorderThicknessProperty, new Thickness(0)),
-                    new Setter(TemplatedControl.PaddingProperty, new Thickness(2, 3, 6, 3)),
-                    new Setter(Layoutable.MinHeightProperty, 24.0),
-                    new Setter(TemplatedControl.ForegroundProperty, new DynamicResourceExtension("RfIconBrush")),
-                    new Setter(TextElement.FontSizeProperty, AppTheme.FontCaption + 0.5),
-                },
-            });
-            styles.Add(new Style(x => x.OfType<Button>().Class("disclosure").Class(":pointerover").Template().OfType<ContentPresenter>().Name("PART_ContentPresenter"))
-            {
-                Setters =
-                {
-                    new Setter(ContentPresenter.BackgroundProperty, Brushes.Transparent),
-                    new Setter(ContentPresenter.ForegroundProperty, new DynamicResourceExtension("RfAccentBrush")),
-                },
-            });
+            Add(x => x.OfType<Button>().Class("disclosure"),
+                (TemplatedControl.BackgroundProperty, Brushes.Transparent), (TemplatedControl.BorderThicknessProperty, new Thickness(0)),
+                (TemplatedControl.PaddingProperty, new Thickness(2, 3, 6, 3)), (Layoutable.MinHeightProperty, 24.0),
+                (TemplatedControl.ForegroundProperty, Res("RfIconBrush")), (TextElement.FontSizeProperty, AppTheme.FontCaption + 0.5));
+            Add(x => x.OfType<Button>().Class("disclosure").Class(":pointerover").Presenter(),
+                (ContentPresenter.BackgroundProperty, Brushes.Transparent), (ContentPresenter.ForegroundProperty, Res("RfAccentBrush")));
 
             // ---- callouts: a tinted, rounded note (hints, results) ----
-            styles.Add(new Style(x => x.OfType<Border>().Class("callout"))
-            {
-                Setters =
-                {
-                    new Setter(Border.BackgroundProperty, new DynamicResourceExtension("RfCalloutBrush")),
-                    new Setter(Border.CornerRadiusProperty, new CornerRadius(8)),
-                    new Setter(Decorator.PaddingProperty, new Thickness(10, 8)),
-                },
-            });
-            styles.Add(new Style(x => x.OfType<Border>().Class("callout").Class("warn"))
-            {
-                Setters = { new Setter(Border.BackgroundProperty, new DynamicResourceExtension("RfWarnCalloutBrush")) },
-            });
+            Add(x => x.OfType<Border>().Class("callout"),
+                (Border.BackgroundProperty, Res("RfCalloutBrush")), (Border.CornerRadiusProperty, new CornerRadius(8)),
+                (Decorator.PaddingProperty, new Thickness(10, 8)));
+            Add(x => x.OfType<Border>().Class("callout").Class("warn"), (Border.BackgroundProperty, Res("RfWarnCalloutBrush")));
             // Stat tiles: a muted caption over a large tabular number.
-            styles.Add(new Style(x => x.OfType<Border>().Class("stat"))
-            {
-                Setters =
-                {
-                    new Setter(Border.BackgroundProperty, new DynamicResourceExtension("RfCardBrush")),
-                    new Setter(Border.CornerRadiusProperty, new CornerRadius(8)),
-                    new Setter(Decorator.PaddingProperty, new Thickness(9, 6)),
-                },
-            });
+            Add(x => x.OfType<Border>().Class("stat"),
+                (Border.BackgroundProperty, Res("RfCardBrush")), (Border.CornerRadiusProperty, new CornerRadius(8)),
+                (Decorator.PaddingProperty, new Thickness(9, 6)));
 
             // ---- quieter GridSplitters ----
-            styles.Add(new Style(x => x.OfType<GridSplitter>())
-            {
-                Setters = { new Setter(TemplatedControl.BackgroundProperty, Brushes.Transparent) },
-            });
+            Add(x => x.OfType<GridSplitter>(), (TemplatedControl.BackgroundProperty, Brushes.Transparent));
 
             return styles;
         }
+
+        /// <summary>Fluent paints hover / pressed / disabled on the template's presenter, so they are restyled there.</summary>
+        private static Selector Presenter(this Selector selector) => selector.Template().OfType<ContentPresenter>().Name("PART_ContentPresenter");
+
+        private static Transitions Fade(AvaloniaProperty property, int milliseconds) =>
+            new() { new BrushTransition { Property = property, Duration = TimeSpan.FromMilliseconds(milliseconds) } };
 
         private static FuncControlTemplate<RepeatButton> TrackPart(string brushKey) => new FuncControlTemplate<RepeatButton>((_, _) =>
         {
@@ -789,10 +467,7 @@ namespace RasterField
             {
                 Name = "RfSpinnerBorder",
                 Child = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { content, arrows } },
-                Transitions = new Transitions
-                {
-                    new BrushTransition { Property = Border.BorderBrushProperty, Duration = TimeSpan.FromMilliseconds(120) },
-                },
+                Transitions = Fade(Border.BorderBrushProperty, 120),
             }.RegisterInNameScope(scope);
             border.Bind(Border.BackgroundProperty, spinner.GetObservable(TemplatedControl.BackgroundProperty));
             border.Bind(Border.BorderBrushProperty, spinner.GetObservable(TemplatedControl.BorderBrushProperty));

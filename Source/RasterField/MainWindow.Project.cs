@@ -51,8 +51,7 @@ namespace RasterField
                 var band = src.Raster ?? (doc.Bands.Count > 0 ? doc.Bands[Math.Min(src.ActiveBand, doc.Bands.Count - 1)] : null);
                 return band ?? throw new InvalidOperationException(L.F("“{0}” is a streaming (large) dataset — clip a smaller region first.", src.Name));
             }
-            var (_, gb, gc, _, ge, gf) = doc.GeoReference.GeoTransform;
-            double cellX = Math.Sqrt(gb * gb + ge * ge), cellY = Math.Sqrt(gc * gc + gf * gf);
+            var (cellX, cellY) = doc.GeoReference.CellSize;
 
             switch (op)
             {
@@ -231,27 +230,14 @@ namespace RasterField
         /// <summary>Computes a recipe and adds the result as a new derived layer.</summary>
         private async Task<object?> CreateDerivedAsync(LayerRecipe recipe, string busyText)
         {
-            using var cancellation = recipe.Operation is "bezier" or "filter" ? new CancellationTokenSource() : null;
-            SetBusy(true, busyText, cancellation);
-            try
-            {
-                var r = await ComputeRecipeAsync(recipe, cancellation?.Token ?? CancellationToken.None);
-                SetBusy(false);
-                return AddRecipeResult(recipe, r);
-            }
-            catch (OperationCanceledException)
-            {
-                SetBusy(false);
-                Flash(T("Operation cancelled."));
-                return null;
-            }
-            catch (Exception ex)
-            {
-                SetBusy(false);
-                await MessageAsync(T("Operation failed"), ex.Message);
-                return null;
-            }
+            object? layer = null;
+            await RunRecipeAsync(recipe, busyText, r => layer = AddRecipeResult(recipe, r));
+            return layer;
         }
+
+        private Task RunRecipeAsync(LayerRecipe recipe, string busyText, Action<RecipeResult> done) =>
+            RunBusyAsync(busyText, T("Operation failed"), T("Operation cancelled."), token => ComputeRecipeAsync(recipe, token),
+                r => { done(r); return Task.CompletedTask; }, cancellable: recipe.Operation is "bezier" or "filter");
 
         private object AddRecipeResult(LayerRecipe recipe, RecipeResult r)
         {
@@ -344,18 +330,12 @@ namespace RasterField
             };
             if (updated == null) return;
 
-            using var cancellation = updated.Operation is "bezier" or "filter" ? new CancellationTokenSource() : null;
-            SetBusy(true, T("Recomputing…"), cancellation);
-            try
+            await RunRecipeAsync(updated, T("Recomputing…"), r =>
             {
-                var r = await ComputeRecipeAsync(updated, cancellation?.Token ?? CancellationToken.None);
-                SetBusy(false);
                 if (layer is RasterLayer rl && r.Raster != null) ApplyRecomputedRaster(rl, r.Raster, r.Name, r.Lineage, updated);
                 else if (layer is VectorLayer vl && r.Vector != null) _view.ReplaceVectorDocument(vl, r.Vector, r.Widths, r.Labels, r.Lineage, updated);
                 Flash(L.F("Recomputed: {0}", r.Lineage));
-            }
-            catch (OperationCanceledException) { SetBusy(false); Flash(T("Operation cancelled.")); }
-            catch (Exception ex) { SetBusy(false); await MessageAsync(T("Operation failed"), ex.Message); }
+            });
         }
 
         // Keep a user's name/style for parameter-only edits, but reset an incompatible filter scale.
@@ -507,14 +487,8 @@ namespace RasterField
 
         private async Task OpenProjectDialogAsync()
         {
-            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-            {
-                Title = T("Open RasterField project"),
-                AllowMultiple = false,
-                FileTypeFilter = new[] { FileTypes.Project, FilePickerFileTypes.All },
-            });
-            var path = files.Count > 0 ? files[0].TryGetLocalPath() : null;
-            if (!string.IsNullOrEmpty(path)) await LoadProjectAsync(path!);
+            foreach (string path in await PickFilesAsync(T("Open RasterField project"), new[] { FileTypes.Project, FilePickerFileTypes.All }))
+                await LoadProjectAsync(path);
         }
 
         /// <summary>Opens a project file (also used for drag-and-drop and the command line).</summary>

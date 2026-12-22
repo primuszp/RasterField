@@ -4,7 +4,6 @@ using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Threading;
-using System.Threading.Tasks;
 
 namespace RasterField.Rasters
 {
@@ -233,7 +232,9 @@ namespace RasterField.Rasters
             if (kernel == null) throw new ArgumentNullException(nameof(kernel));
 
             int w = source.Width, h = source.Height, rx = kernel.Width / 2, ry = kernel.Height / 2;
-            var weights = kernel.Weights;
+            var taps = kernel.Weights
+                .Select((weight, i) => (Weight: weight, Dx: i % kernel.Width - rx, Dy: i / kernel.Width - ry))
+                .Where(tap => tap.Weight != 0).ToArray();
             var output = NewOutput(source);
             float[] src = source.Samples, dst = output.Samples;
 
@@ -241,37 +242,33 @@ namespace RasterField.Rasters
             {
                 for (int x = 0; x < w; x++)
                 {
-                    float centre = src[y * w + x];
-                    if (source.IsNoData(centre)) { dst[y * w + x] = float.NaN; continue; }
+                    int index = y * w + x;
+                    float centre = src[index];
+                    if (source.IsNoData(centre)) { dst[index] = float.NaN; continue; }
 
+                    bool interior = x >= rx && x < w - rx && y >= ry && y < h - ry;
                     double sum = 0;
                     bool missing = false;
-                    for (int dy = -ry; dy <= ry && !missing; dy++)
+                    foreach (var (weight, dx, dy) in taps)
                     {
-                        int yy = Math.Min(h - 1, Math.Max(0, y + dy));
-                        for (int dx = -rx; dx <= rx; dx++)
+                        int xx = x + dx, yy = y + dy;
+                        double v;
+                        if (interior || ((uint)xx < (uint)w && (uint)yy < (uint)h)) v = Sample(src[yy * w + xx]);
+                        else if (extrapolate) v = EdgeSample(source, xx, yy, centre, noData);
+                        else v = Sample(src[Math.Min(h - 1, Math.Max(0, yy)) * w + Math.Min(w - 1, Math.Max(0, xx))]);
+                        if (double.IsNaN(v))
                         {
-                            double wt = weights[(dy + ry) * kernel.Width + dx + rx];
-                            if (wt == 0) continue;
-                            int xx = Math.Min(w - 1, Math.Max(0, x + dx));
-                            bool outside = extrapolate && ((uint)(x + dx) >= (uint)w || (uint)(y + dy) >= (uint)h);
-                            double v = outside
-                                ? EdgeSample(source, x + dx, y + dy, centre, noData)
-                                : src[yy * w + xx];
-                            if (double.IsNaN(v) || (!outside && source.IsNoData((float)v)))
-                            {
-                                if (noData == ConvolutionNoData.Propagate) { missing = true; break; }
-                                v = centre;
-                            }
-                            sum += wt * v;
+                            if (noData == ConvolutionNoData.Propagate) { missing = true; break; }
+                            v = centre;
                         }
+                        sum += weight * v;
                     }
-                    dst[y * w + x] = missing ? float.NaN : (float)(sum / kernel.Divisor + kernel.Offset);
+                    dst[index] = missing ? float.NaN : (float)(sum / kernel.Divisor + kernel.Offset);
                 }
             }
+            double Sample(float v) => source.IsNoData(v) ? double.NaN : v;
 
             ParallelRows.For(h, Row, cancellationToken);
-            output.InvalidateStatistics();
             return output;
         }
 
@@ -339,7 +336,6 @@ namespace RasterField.Rasters
             float[] src = source.Samples, dst = output.Samples;
             for (int i = 0; i < src.Length; i++)
                 dst[i] = source.IsNoData(src[i]) || double.IsNaN(trend[i]) ? float.NaN : (float)(src[i] - trend[i]);
-            output.InvalidateStatistics();
             return output;
         }
 
@@ -390,7 +386,6 @@ namespace RasterField.Rasters
             float[] x = gx.Samples, y = gy.Samples, dst = output.Samples;
             for (int i = 0; i < dst.Length; i++)
                 dst[i] = float.IsNaN(x[i]) || float.IsNaN(y[i]) ? float.NaN : (float)Math.Sqrt((double)x[i] * x[i] + (double)y[i] * y[i]);
-            output.InvalidateStatistics();
             return output;
         }
 
@@ -431,22 +426,22 @@ namespace RasterField.Rasters
             float[] dst = output.Samples;
             ParallelRows.For(h, y =>
             {
-                for (int x = 0; x < w; x++)
+                // Whole rows are accumulated in turn: walking down each column would miss the cache on every step.
+                var s = new double[w];
+                var t = new double[w];
+                for (int yy = Math.Max(0, y - r); yy <= Math.Min(h - 1, y + r); yy++)
                 {
-                    if (source.IsNoData(src[y * w + x])) { dst[y * w + x] = float.NaN; continue; }
-                    double s = 0, t = 0;
-                    for (int k = -r; k <= r; k++)
+                    double wt = weights[yy - y + r];
+                    int row = yy * w;
+                    for (int x = 0; x < s.Length; x++)
                     {
-                        int yy = y + k;
-                        if ((uint)yy >= (uint)h) continue;
-                        double wt = weights[k + r];
-                        s += wt * sums[yy * w + x];
-                        t += wt * totals[yy * w + x];
+                        s[x] += wt * sums[row + x];
+                        t[x] += wt * totals[row + x];
                     }
-                    dst[y * w + x] = t > 0 ? (float)(s / t) : float.NaN;
                 }
+                for (int x = 0; x < w; x++)
+                    dst[y * w + x] = t[x] > 0 && !source.IsNoData(src[y * w + x]) ? (float)(s[x] / t[x]) : float.NaN;
             }, cancellationToken);
-            output.InvalidateStatistics();
             return output;
         }
 

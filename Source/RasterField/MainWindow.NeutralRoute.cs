@@ -63,10 +63,7 @@ namespace RasterField
                 GradeTolerancePercent = (double)_neutralGradeTolerance.Value.Value,
                 MaximumStates = (int)_neutralSearchStates.Value.Value,
             };
-            _neutralRouteResult = null;
-            _neutralResults = Array.Empty<NeutralLineBranch>();
-            _neutralSeries = Array.Empty<ProfileSeries>();
-            _neutralChart.SetSeries(_neutralSeries, "m", "m");
+            ClearNeutralResults();
             SetNeutralStage(NeutralStage.Working);
             try
             {

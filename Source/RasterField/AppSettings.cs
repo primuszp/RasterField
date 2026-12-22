@@ -45,9 +45,13 @@ namespace RasterField
         /// <summary>The last project file opened or saved.</summary>
         public string? LastProjectPath { get; set; }
 
+        /// <summary>Replaces the per-user settings folder, so test runs never touch the user's own file.</summary>
+        internal static string? FolderOverride { get; set; }
+
         /// <summary>Path of the settings file, creating the containing folder if needed.</summary>
         public static string SettingsPath()
         {
+            if (FolderOverride != null) return Path.Combine(FolderOverride, "settings.json");
             string baseDir = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData,
                 Environment.SpecialFolderOption.Create);
             return Path.Combine(baseDir, "RasterField", "settings.json");
@@ -83,7 +87,10 @@ namespace RasterField
             {
                 string path = SettingsPath();
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                File.WriteAllText(path, JsonSerializer.Serialize(this, WriteOptions));
+                // Written aside and swapped in, so an interrupted or concurrent save never leaves a truncated file.
+                string temporary = path + "." + Environment.ProcessId + ".tmp";
+                File.WriteAllText(temporary, JsonSerializer.Serialize(this, WriteOptions));
+                File.Move(temporary, path, overwrite: true);
             }
             catch
             {

@@ -26,12 +26,7 @@ namespace RasterField
 
             // Follow the OS light/dark setting by default (live — FluentTheme reacts to it
             // automatically), unless the user has explicitly chosen one in Settings.
-            RequestedThemeVariant = AppSettings.Load().Theme switch
-            {
-                ThemeMode.Light => Avalonia.Styling.ThemeVariant.Light,
-                ThemeMode.Dark => Avalonia.Styling.ThemeVariant.Dark,
-                _ => Avalonia.Styling.ThemeVariant.Default,
-            };
+            RequestedThemeVariant = AppSettings.Load().Theme.ToVariant();
         }
 
         private MainWindow? Main => (ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow as MainWindow;
@@ -80,7 +75,7 @@ namespace RasterField
                     activatable.Activated += async (_, e) =>
                     {
                         if (e is not FileActivatedEventArgs files) return;
-                        var paths = files.Files.Select(f => f.TryGetLocalPath()).Where(p => !string.IsNullOrEmpty(p)).Select(p => p!).ToList();
+                        var paths = MainWindow.LocalPaths(files.Files);
                         if (paths.Count > 0) await window.OpenPathsAsync(paths);
                     };
                 }

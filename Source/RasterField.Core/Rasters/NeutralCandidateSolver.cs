@@ -49,8 +49,8 @@ namespace RasterField.Rasters
             double step, double requiredElevation, CancellationToken cancellationToken = default)
         {
             Validate(surface, x, y, step, requiredElevation);
-            var (_, b, c, _, e, f) = surface.GeoReference.GeoTransform;
-            double cell = Math.Min(Math.Sqrt(b * b + e * e), Math.Sqrt(c * c + f * f));
+            var (cellX, cellY) = surface.GeoReference.CellSize;
+            double cell = Math.Min(cellX, cellY);
             int count = (int)Math.Min(8192, Math.Max(720, Math.Ceiling(Turn * step / Math.Max(cell * 0.25, 1e-6))));
             double delta = Turn / count;
             var values = new double?[count];

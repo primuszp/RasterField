@@ -110,7 +110,6 @@ namespace RasterField.Rasters
                 }
             }
 
-            foreach (var r in rasters) r.InvalidateStatistics();
             return rasters;
         }
     }

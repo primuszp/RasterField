@@ -9,6 +9,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using RasterField.Projects;
 using RasterField.Rasters;
 using Xunit;
@@ -26,6 +28,28 @@ public sealed class LayerPropertiesTests
 
     private static void Invoke(MainWindow window, string name, params object[] arguments) =>
         typeof(MainWindow).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, arguments);
+
+    [Fact]
+    public Task Map_shows_open_actions_when_empty_and_marks_the_active_tool() => _session.Dispatch(() =>
+    {
+        using var window = new MainWindow();
+        Assert.True(DragDrop.GetAllowDrop(window));
+        Assert.True(Field<StackPanel>(window, "_emptyState").IsVisible);
+        Assert.False(Field<Border>(window, "_mapTools").IsVisible);
+
+        Field<RasterView>(window, "_view").AddLayer(ErsDocument.Create(new Raster(3, 3), 0, 3, 1, 1), "source");
+        Invoke(window, "RebuildLayersPanel");
+        Assert.False(Field<StackPanel>(window, "_emptyState").IsVisible);
+        Assert.True(Field<Border>(window, "_mapTools").IsVisible);
+
+        var tools = ((StackPanel)Field<Border>(window, "_mapTools").Child!).Children.OfType<Button>().ToList();
+        var profile = tools[1];
+        profile.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal(PathTool.Profile, Field<RasterView>(window, "_view").PathToolMode);
+        Assert.Equal(new[] { profile }, tools.Where(b => b.Classes.Contains("active")));
+        profile.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.DoesNotContain(tools, b => b.Classes.Contains("active"));
+    }, CancellationToken.None);
 
     [Fact]
     public Task Emboss_overlay_and_saved_metadata_reach_properties_panel() => _session.Dispatch(() =>

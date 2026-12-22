@@ -127,7 +127,6 @@ namespace RasterField.Rasters
                     });
             }
 
-            output.InvalidateStatistics();
             return (output, outGeo);
         }
 

@@ -44,14 +44,20 @@ namespace RasterField.Rasters
             return (lo, hi);
         }
 
-        /// <summary>Computes statistics over a raster in a single pass (Welford's algorithm).</summary>
+        /// <summary>Computes statistics over a raster in a single pass (Welford's algorithm, blocks of rows merged in order).</summary>
         public static RasterStatistics Compute(Raster raster)
         {
             if (raster == null) throw new ArgumentNullException(nameof(raster));
 
             var stats = new SampleStatistics();
-            foreach (float value in raster.Samples)
-                if (!raster.IsNoData(value)) stats.Add(value);
+            foreach (var part in ParallelRows.Blocks(raster.Height, (first, end) =>
+            {
+                var block = new SampleStatistics();
+                float[] samples = raster.Samples;
+                for (int i = first * raster.Width; i < end * raster.Width; i++)
+                    if (!raster.IsNoData(samples[i])) block.Add(samples[i]);
+                return block;
+            })) stats.Merge(part);
             return stats.Count == 0 ? new RasterStatistics(0, 0, 0, 0, 0)
                 : new RasterStatistics(stats.Count, stats.Minimum, stats.Maximum, stats.Mean, stats.StandardDeviation);
         }

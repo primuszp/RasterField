@@ -131,7 +131,6 @@ namespace RasterField.Rasters
                     }
                 }
 
-                result.InvalidateStatistics();
                 return result;
             }
         }

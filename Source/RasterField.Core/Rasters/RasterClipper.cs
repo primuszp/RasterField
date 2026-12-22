@@ -31,7 +31,6 @@ namespace RasterField.Rasters
                     result.SetValueFast(dy, sx - x, source[sy, sx]);
             }
 
-            result.InvalidateStatistics();
             return result;
         }
     }

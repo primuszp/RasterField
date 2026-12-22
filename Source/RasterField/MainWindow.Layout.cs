@@ -34,7 +34,7 @@ namespace RasterField
         private GridSplitter? _leftSplitter, _rightSplitter;
         private readonly TabControl _analysisTabs = new TabControl { Padding = new Thickness(0) };
         private readonly SelectableTextBlock _identifyText = new SelectableTextBlock { TextWrapping = TextWrapping.Wrap, FontSize = AppTheme.FontCaption + 0.5, LineHeight = 17 };
-        private readonly ProfileChartControl _profileChart = new ProfileChartControl { MinHeight = 120 };
+        private readonly ProfileChartControl _profileChart = new ProfileChartControl { MinHeight = 180 };
         private readonly CheckBox _profileBezierBox = new CheckBox { IsChecked = true };
         private readonly CheckBox _profileAllLayersBox = new CheckBox { IsChecked = true };
         private readonly CheckBox _profileDeltaBox = new CheckBox { IsChecked = false };
@@ -49,7 +49,6 @@ namespace RasterField
         private readonly Button _paramsBtn = new Button();
         private readonly Button _saveLayerBtn = new Button();
         private readonly SelectableTextBlock _metaText = new SelectableTextBlock { TextWrapping = TextWrapping.Wrap, FontSize = AppTheme.FontCaption, LineHeight = 16 };
-        private readonly StackPanel _rasterProps = new StackPanel { Spacing = 4 };
         private IReadOnlyList<ProfileSeries> _lastProfile = Array.Empty<ProfileSeries>();
         private CancellationTokenSource? _profileCts;
         private int _profileGeneration;
@@ -96,6 +95,8 @@ namespace RasterField
 
             var viewHost = new Grid();
             viewHost.Children.Add(_view);
+            viewHost.Children.Add(BuildMapTools());
+            viewHost.Children.Add(BuildEmptyState());
             viewHost.Children.Add(BuildClipBar());
             viewHost.Children.Add(BuildPathBar());
             Grid.SetColumn(viewHost, 2);
@@ -138,6 +139,131 @@ namespace RasterField
             return button;
         }
 
+        /// <summary>A collapsible group of controls in a side panel.</summary>
+        private static Expander Section(string title, params Control[] rows)
+        {
+            var body = new StackPanel { Spacing = 4 };
+            body.Children.AddRange(rows);
+            return new Expander
+            {
+                Header = new TextBlock { Text = title, FontWeight = FontWeight.SemiBold },
+                Content = body,
+                IsExpanded = true,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+        }
+
+        private readonly List<(Button Button, Func<bool> IsChecked)> _mapToolChecks = new();
+        private readonly Border _mapTools = new Border
+        {
+            Classes = { "floating" },
+            Padding = new Thickness(3),
+            Margin = new Thickness(12),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        /// <summary>The map tools beside the map; names, shortcuts and on/off state come from the menu model.</summary>
+        private Border BuildMapTools()
+        {
+            var commands = Flatten(BuildMenuModel()).ToList();
+            var strip = new StackPanel { Spacing = 2 };
+            void Add(string header, Geometry icon)
+            {
+                var cmd = commands.First(c => c.Header == header);
+                string keys = cmd.PlatformGesture is { } g ? Shortcuts.Text(g) : cmd.ToolKey is Key k ? Shortcuts.KeyText(k) : "";
+                string tip = MenuText(header) + (keys.Length > 0 ? "  " + keys : "");
+                var button = new Button { Content = AppTheme.Icon(icon) };
+                button.Classes.Add("icon");
+                button.Classes.Add("tool");
+                ToolTip.SetTip(button, tip);
+                ToolTip.SetPlacement(button, PlacementMode.Right);
+                Avalonia.Automation.AutomationProperties.SetName(button, tip);
+                button.Click += (_, _) => cmd.Run!();
+                if (cmd.IsChecked != null) _mapToolChecks.Add((button, cmd.IsChecked));
+                strip.Children.Add(button);
+            }
+            void Divider()
+            {
+                var line = new Border { Height = 1, Margin = new Thickness(6, 2) };
+                line.Bind(Border.BackgroundProperty, line.GetResourceObservable("RfBorderBrush"));
+                strip.Children.Add(line);
+            }
+            Add("_Identify (click the map)", AppTheme.Icons.Target);
+            Add("_Profile (multi-point path)", AppTheme.Icons.Profile);
+            Add("_Measure distance / area", AppTheme.Icons.Ruler);
+            Add("_Zone (zonal statistics)", AppTheme.Icons.Polygon);
+            Add("Neutral line…", AppTheme.Icons.NeutralLine);
+            Add("_Clip tool (drag a rectangle)", AppTheme.Icons.Crop);
+            Divider();
+            Add("Zoom to _fit", AppTheme.Icons.Fit);
+            Add("Zoom _in", AppTheme.Icons.Plus);
+            Add("Zoom _out", AppTheme.Icons.Minus);
+            _mapTools.Child = strip;
+            return _mapTools;
+        }
+
+        private readonly StackPanel _emptyRecent = new StackPanel { Spacing = 0, Margin = new Thickness(0, 12, 0, 0) };
+        private readonly StackPanel _emptyState = new StackPanel
+        {
+            Spacing = 10,
+            MaxWidth = 380,
+            Margin = new Thickness(16),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        /// <summary>What the map area offers before anything is loaded: open, recent files, drag and drop.</summary>
+        private StackPanel BuildEmptyState()
+        {
+            var open = PrimaryAction(AppTheme.Icons.Raster, T("Open raster…"));
+            open.Click += async (_, _) => await OpenDialogAsync();
+            var project = new Button { Content = T("Open project…"), HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 34 };
+            project.Click += async (_, _) => await OpenProjectDialogAsync();
+            var hint = AppTheme.Caption(T("Or drop .ers, .tif, .erv, .geojson, .csv or .rfproj files anywhere in the window."));
+            hint.TextWrapping = TextWrapping.Wrap;
+            hint.TextAlignment = TextAlignment.Center;
+            var emblem = AppTheme.Icon(AppTheme.Icons.Layers, 40, 1);
+            emblem.Opacity = 0.55;
+            _emptyState.Children.AddRange(new Control[]
+            {
+                emblem,
+                new TextBlock { Text = T("Open a raster to begin"), FontSize = 18, FontWeight = FontWeight.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 16, 0, 4) },
+                open, project, hint, _emptyRecent,
+            });
+            return _emptyState;
+        }
+
+        private void RebuildEmptyStateRecent()
+        {
+            _emptyRecent.Children.Clear();
+            if (_settings.RecentFiles.Count == 0) return;
+            _emptyRecent.Children.Add(Header(T("Recent files")));
+            foreach (string path in _settings.RecentFiles.Take(5))
+            {
+                var item = new Button
+                {
+                    Content = new TextBlock { Text = Path.GetFileName(path), TextTrimming = TextTrimming.CharacterEllipsis },
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Left,
+                };
+                item.Classes.Add("disclosure");
+                ToolTip.SetTip(item, path);
+                item.Click += (_, _) => OpenRecent(path);
+                _emptyRecent.Children.Add(item);
+            }
+        }
+
+        /// <summary>A floating tool bar's content: title and buttons on one row, the wrapping hint below.</summary>
+        private static StackPanel ToolBarContent(TextBlock title, TextBlock hint, params Control[] buttons)
+        {
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(16, 0, 0, 0) };
+            actions.Children.AddRange(buttons);
+            DockPanel.SetDock(actions, Dock.Right);
+            hint.FontSize = AppTheme.FontCaption;
+            return new StackPanel { Spacing = 6, Children = { new DockPanel { Children = { actions, title } }, hint } };
+        }
+
         private Border BuildLeftDock()
         {
             var addLayerBtn = new Button
@@ -151,18 +277,22 @@ namespace RasterField
             addLayerBtn.Click += async (_, _) => await AddLayerDialogAsync();
 
             var layersStack = new StackPanel { Spacing = 2, Margin = new Thickness(10, 0, 10, 8) };
-            layersStack.Children.Add(Header(T("Layers (top = drawn in front)")));
+            var layersHeader = Header(T("Layers"));
+            ToolTip.SetTip(layersHeader, T("Layers (top = drawn in front)"));
+            layersStack.Children.Add(layersHeader);
             layersStack.Children.Add(_layersPanel);
             layersStack.Children.Add(addLayerBtn);
             var layersScroll = new ScrollViewer { Content = layersStack, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
 
             // Analysis tabs: identify / profile / measure & zone.
+            var identifyStart = PrimaryAction(AppTheme.Icons.Target, T("Identify (I)"));
+            identifyStart.Click += (_, _) => SetIdentifyToolActive(true);
             var identifyTab = new TabItem
             {
                 Header = T("Identify"),
-                Content = new ScrollViewer { Content = new Border { Padding = new Thickness(10, 8), Child = _identifyText } },
+                Content = new ScrollViewer { Content = new StackPanel { Margin = new Thickness(10, 4, 10, 10), Spacing = 10, Children = { identifyStart, _identifyText } } },
             };
-            _identifyText.Text = T("Tools ▸ Identify (I), then click the map.");
+            _identifyText.Text = T("Click the map to list every visible layer's value there.");
 
             _profileBezierBox.Content = T("Bézier curve");
             _profileAllLayersBox.Content = T("All visible layers");
@@ -198,7 +328,7 @@ namespace RasterField
             profilePanel.Children.Add(profileTop);
             profilePanel.Children.Add(profileBottom);
             profilePanel.Children.Add(_profileChart);
-            var profileTab = new TabItem { Header = T("Profile"), Content = profilePanel };
+            var profileTab = new TabItem { Header = T("Profile"), Content = new ScrollViewer { Content = profilePanel } };
 
             // Measure / zone: two equal tool buttons, the by-layer variant under them, then a hint.
             var measureBtn = new Button { Content = AppTheme.IconLabel(AppTheme.Icons.Ruler, T("Measure (M)")), HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -220,9 +350,9 @@ namespace RasterField
             // A segmented strip: four equal pills in one row when the dock is wide enough, else 2 × 2.
             _analysisTabs.Classes.Add("segmented");
             Avalonia.Controls.Primitives.UniformGrid? tabStrip = null;
-            int TabColumns() => _analysisTabs.Bounds.Width >= 360 ? 4 : 2;
+            int TabColumns() => _analysisTabs.Bounds.Width >= 400 ? 4 : 2;
             _analysisTabs.ItemsPanel = new Avalonia.Controls.Templates.FuncTemplate<Panel?>(() =>
-                tabStrip = new Avalonia.Controls.Primitives.UniformGrid { Columns = TabColumns(), Margin = new Thickness(10, 2, 10, 6) });
+                tabStrip = new Avalonia.Controls.Primitives.UniformGrid { Columns = TabColumns(), Margin = new Thickness(10, 4, 10, 6) });
             _analysisTabs.SizeChanged += (_, _) => { if (tabStrip != null) tabStrip.Columns = TabColumns(); };
 
             // The analysis tools need more room than a typical short layer list.
@@ -236,83 +366,61 @@ namespace RasterField
             DockPanel.SetDock(analysisHeader, Dock.Top);
             analysisHost.Children.Add(analysisHeader);
             analysisHost.Children.Add(_analysisTabs);
-            Grid.SetRow(analysisHost, 2);
+            var analysisFrame = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Child = analysisHost };
+            analysisFrame.Bind(Border.BorderBrushProperty, analysisFrame.GetResourceObservable("RfBorderBrush"));
+            Grid.SetRow(analysisFrame, 2);
             split.Children.Add(layersScroll);
             split.Children.Add(hSplitter);
-            split.Children.Add(analysisHost);
+            split.Children.Add(analysisFrame);
 
             return new Border { Background = AppTheme.PanelBackground, BorderBrush = AppTheme.Border, BorderThickness = new Thickness(0, 0, 1, 0), Child = split };
         }
 
         private Border BuildRightDock()
         {
-            var stack = new StackPanel { Spacing = 2, Margin = new Thickness(14, 2, 14, 10) };
+            var stack = new StackPanel { Spacing = 2, Margin = new Thickness(14, 8, 14, 10) };
 
             // Band / RGB
-            var bandStack = new StackPanel { Spacing = 4 };
-            bandStack.Children.Add(Header(T("Band")));
-            bandStack.Children.Add(_bandBox);
             _rgbCompositeBox.Content = T("True colour (RGB composite)");
-            bandStack.Children.Add(_rgbCompositeBox);
-            _bandGroup.Child = bandStack;
+            _bandGroup.Child = new StackPanel { Spacing = 4, Children = { AppTheme.Caption(T("Band")), _bandBox, _rgbCompositeBox } };
             _bandGroup.IsVisible = false;
-
             _reverseBox.Content = T("Reverse palette");
-            _rasterProps.Children.Add(_bandGroup);
-            _rasterProps.Children.Add(Header(T("Palette")));
-            _rasterProps.Children.Add(_paletteBox);
-            _rasterProps.Children.Add(_reverseBox);
-            _rasterProps.Children.Add(Header(T("Palette mode")));
-            _rasterProps.Children.Add(_modeBox);
-            _rasterProps.Children.Add(Header(T("Stretch")));
-            _rasterProps.Children.Add(_stretchBox);
 
             _histogram.RangeChanged += (min, max) =>
             {
                 _syncing = true;
                 _minBox.Value = (decimal)min;
                 _maxBox.Value = (decimal)max;
+                _stretchBox.SelectedIndex = 3;
                 _syncing = false;
-                if (_stretchBox.SelectedIndex != 3) { _syncing = true; _stretchBox.SelectedIndex = 3; _syncing = false; }
                 _view.SetValueRange(min, max);
                 _legend.SetColorizer(_view.Colorizer, UnitLabel());
                 _histogram.SetColorizer(_view.Colorizer);
             };
             ToolTip.SetTip(_histogram, T("Drag the two handles to set the stretch (min / max)."));
-            _rasterProps.Children.Add(_histogram);
 
-            var minMax = new Grid { ColumnDefinitions = new ColumnDefinitions("*,8,*") };
-            var minWrap = new StackPanel();
-            minWrap.Children.Add(AppTheme.Caption(T("Min")));
-            minWrap.Children.Add(_minBox);
-            var maxWrap = new StackPanel();
-            maxWrap.Children.Add(AppTheme.Caption(T("Max")));
-            maxWrap.Children.Add(_maxBox);
-            Grid.SetColumn(minWrap, 0);
+            var minWrap = new StackPanel { Children = { AppTheme.Caption(T("Min")), _minBox } };
+            var maxWrap = new StackPanel { Children = { AppTheme.Caption(T("Max")), _maxBox } };
             Grid.SetColumn(maxWrap, 2);
-            minMax.Children.Add(minWrap);
-            minMax.Children.Add(maxWrap);
-            _rasterProps.Children.Add(minMax);
-
-            _rasterProps.Children.Add(Header(T("Gamma")));
-            _rasterProps.Children.Add(_gammaSlider);
+            var minMax = new Grid { ColumnDefinitions = new ColumnDefinitions("*,8,*"), Children = { minWrap, maxWrap } };
+            stack.Children.Add(Section(T("Symbology"),
+                _bandGroup,
+                AppTheme.Caption(T("Palette")), _paletteBox, _reverseBox,
+                AppTheme.Caption(T("Palette mode")), _modeBox,
+                AppTheme.Caption(T("Stretch")), _stretchBox, _histogram, minMax,
+                AppTheme.Caption(T("Gamma")), _gammaSlider));
 
             // Layer compositing
-            _rasterProps.Children.Add(Header(T("Layer")));
             var opacityRow = new DockPanel();
             DockPanel.SetDock(_opacityText, Dock.Right);
             opacityRow.Children.Add(_opacityText);
             opacityRow.Children.Add(_opacitySlider);
-            _rasterProps.Children.Add(AppTheme.Caption(T("Opacity")));
-            _rasterProps.Children.Add(opacityRow);
-            _rasterProps.Children.Add(AppTheme.Caption(T("Blend mode")));
             _blendBox.ItemsSource = BlendModes.Select(m => T(m switch
             {
                 LayerBlendMode.Multiply => "Multiply (for hillshade)",
                 LayerBlendMode.SoftLight => "Soft light",
                 _ => m.ToString(),
             })).ToList();
-            _rasterProps.Children.Add(_blendBox);
             _opacitySlider.PropertyChanged += (_, e) =>
             {
                 if (e.Property != RangeBase.ValueProperty) return;
@@ -335,27 +443,22 @@ namespace RasterField
                 Spacing = 4,
                 Children =
                 {
-                    Header(T("Derivation")),
+                    AppTheme.Caption(T("Derivation")),
                     _lineageText,
                     new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { _paramsBtn, _saveLayerBtn } },
                 },
             };
-            _rasterProps.Children.Add(_derivationGroup);
-
-            stack.Children.Add(_rasterProps);
+            stack.Children.Add(Section(T("Layer"),
+                AppTheme.Caption(T("Opacity")), opacityRow, AppTheme.Caption(T("Blend mode")), _blendBox, _derivationGroup));
 
             // Information
             var headerBtn = new Button { Content = T("Full ERS header…") };
             headerBtn.Click += async (_, _) => await ShowHeaderAsync();
-            stack.Children.Add(Header(T("Information")));
-            stack.Children.Add(_metaText);
-            stack.Children.Add(headerBtn);
-
-            stack.Children.Add(Header(T("Save / export format")));
-            stack.Children.Add(AppTheme.Caption(T("Output cell type")));
-            stack.Children.Add(_outTypeBox);
-            stack.Children.Add(AppTheme.Caption(T("Output byte order")));
-            stack.Children.Add(_outOrderBox);
+            stack.Children.Add(Section(T("Information"), _metaText, headerBtn));
+            var export = Section(T("Save / export format"),
+                AppTheme.Caption(T("Output cell type")), _outTypeBox, AppTheme.Caption(T("Output byte order")), _outOrderBox);
+            export.IsExpanded = false; // rarely changed
+            stack.Children.Add(export);
 
             var scroll = new ScrollViewer { Content = stack, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
 
@@ -422,15 +525,7 @@ namespace RasterField
             var closeBtn = new Button { Content = T("Close") };
             closeBtn.Click += (_, _) => SetPathTool(PathTool.None);
 
-            var row = new DockPanel();
-            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { finishBtn, clearBtn, closeBtn } };
-            DockPanel.SetDock(buttons, Dock.Right);
-            DockPanel.SetDock(_pathTitleText, Dock.Left);
-            _pathTitleText.Margin = new Thickness(0, 0, 10, 0);
-            row.Children.Add(buttons);
-            row.Children.Add(_pathTitleText);
-            row.Children.Add(_pathInfoText);
-            _pathBar.Child = row;
+            _pathBar.Child = ToolBarContent(_pathTitleText, _pathInfoText, finishBtn, clearBtn, closeBtn);
             return _pathBar;
         }
 
@@ -519,8 +614,8 @@ namespace RasterField
             // Bézier and bilinear agree at the cell centres and differ only between them, so
             // sample at least 4 points per cell of the active layer (capped for responsiveness).
             double length = Measurement.Length(path);
-            var (_, gb, gc, _, ge, gf) = active.Document.GeoReference.GeoTransform;
-            double cell = Math.Min(Math.Sqrt(gb * gb + ge * ge), Math.Sqrt(gc * gc + gf * gf));
+            var (cellX, cellY) = active.Document.GeoReference.CellSize;
+            double cell = Math.Min(cellX, cellY);
             double spacing = Math.Max(Math.Min(length / 600.0, cell / 4.0), Math.Max(length / 8000.0, 1e-9));
             var layers = _profileAllLayersBox.IsChecked == true
                 ? _view.DrawOrder.OfType<RasterLayer>().Where(l => l.IsVisible && !l.IsFrame).Reverse().ToList()
@@ -612,7 +707,7 @@ namespace RasterField
             _profileDeltaText.Text = L.F("max |Δ| {0:g3} {1} · mean {2:g3} {1}", values.Max(), unit, values.Average()).Replace("  ", " ", StringComparison.Ordinal);
             _profileChart.SetSeries(
                 _profileDeltaBox.IsChecked == true
-                    ? new[] { new ProfileSeries(T("Δ Bézier − bilinear"), delta, AppTheme.IsDark ? AppTheme.DarkAccentColor : AppTheme.LightAccentColor) }
+                    ? new[] { new ProfileSeries(T("Δ Bézier − bilinear"), delta, ((SolidColorBrush)AppTheme.Accent).Color) }
                     : calculation.Series,
                 DistanceUnit(), UnitLabel());
         }
@@ -803,29 +898,11 @@ namespace RasterField
                 .ToList();
             if (zones.Count == 0) { await MessageAsync(T("Zonal statistics"), T("The layer has no polygons.")); return; }
 
-            List<PolygonZoneResult> computed;
-            using var cancellation = new CancellationTokenSource();
-            SetBusy(true, T("Computing zonal statistics…"), cancellation);
-            try
-            {
-                var request = new RasterLayerRequest(raster.Raster, raster.Source,
-                    raster.SourceFactory, raster.ActiveBand, geo);
-                computed = await Task.Run(
-                    () => CalculatePolygonZones(request, zones, cancellation.Token), cancellation.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                SetBusy(false);
-                Flash(T("Zonal statistics cancelled."));
-                return;
-            }
-            catch (Exception ex)
-            {
-                SetBusy(false);
-                await MessageAsync(T("Zonal statistics"), ex.Message);
-                return;
-            }
-            SetBusy(false);
+            var request = new RasterLayerRequest(raster.Raster, raster.Source, raster.SourceFactory, raster.ActiveBand, geo);
+            List<PolygonZoneResult>? computed = null;
+            await RunBusyAsync(T("Computing zonal statistics…"), T("Zonal statistics"), T("Zonal statistics cancelled."),
+                token => CalculatePolygonZones(request, zones, token), r => computed = r);
+            if (computed == null) return;
 
             var rows = new List<string> { "zone,attribute,cells,nodata,min,max,mean,std,sum,area" };
             var text = new StringBuilder();
@@ -968,13 +1045,11 @@ namespace RasterField
             _layersPanel.Children.Clear();
             var drawOrder = _view.DrawOrder;
 
+            _emptyState.IsVisible = drawOrder.Count == 0;
+            _mapTools.IsVisible = drawOrder.Count > 0;
             if (drawOrder.Count == 0)
             {
-                _layersPanel.Children.Add(new TextBlock
-                {
-                    Text = T("No layers yet — drop .ers, .tif, .tiff, .erv, .geojson or .csv files here, or use + Add layer."),
-                    TextWrapping = TextWrapping.Wrap, Opacity = 0.6, FontStyle = FontStyle.Italic, Margin = new Thickness(2, 4),
-                });
+                _layersPanel.Children.Add(AppTheme.Caption(T("No layers yet.")));
                 return;
             }
 
@@ -996,25 +1071,11 @@ namespace RasterField
 
             var nameText = new TextBlock
             {
-                Text = (layer.Lineage != null ? "↳▤ " : "▤ ") + layer.Name + (layer.IsUnsaved ? " ●" : ""),
+                Text = layer.Name + (layer.IsUnsaved ? " ●" : ""),
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
             };
             ToolTip.SetTip(nameText, LayerTip(layer.Name, layer.Lineage, layer.IsUnsaved) + "\n" + L.F("{0} object(s)", layer.Document.Objects.Count));
-            var upBtn = IconButton(LayerIcon.Up);
-            upBtn.IsEnabled = _view.CanMoveLayerUp(layer);
-            upBtn.Click += (_, _) => RunLayerActionSafely(() => _view.MoveVectorLayerUp(layer));
-            var downBtn = IconButton(LayerIcon.Down);
-            downBtn.IsEnabled = _view.CanMoveLayerDown(layer);
-            downBtn.Click += (_, _) => RunLayerActionSafely(() => _view.MoveVectorLayerDown(layer));
-            var menuBtn = IconButton(LayerIcon.More);
-            // Avalonia only opens a ContextMenu on the control it is attached to, so the ⋮ button
-            // and the card's right-click each get their own instance of the same menu.
-            var buttonMenu = BuildVectorContextMenu(layer);
-            menuBtn.ContextMenu = buttonMenu;
-            menuBtn.Click += (_, _) => buttonMenu.Open(menuBtn);
-            var menu = BuildVectorContextMenu(layer);
-
             // Recompute lives in the ⋮ menu here: the style row has no room for another button.
             var styleRow = BuildVectorStyleRow(layer);
             if (layer.IsUnsaved)
@@ -1024,9 +1085,7 @@ namespace RasterField
                 saveBtn.Click += async (_, _) => await SaveVectorLayerAsync(layer);
                 styleRow.Children.Add(saveBtn);
             }
-            var card = BuildLayerCard(visBox, nameText, upBtn, downBtn, menuBtn, isActive: false, styleRow);
-            card.ContextMenu = menu;
-            _layersPanel.Children.Add(card);
+            _layersPanel.Children.Add(BuildLayerCard(layer, visBox, LayerLabel(AppTheme.Icons.Polygon, layer.Lineage != null, nameText), () => BuildVectorContextMenu(layer), isActive: false, styleRow));
         }
 
         private void AddRasterLayerCard(RasterLayer layer)
@@ -1040,7 +1099,7 @@ namespace RasterField
             // The whole card selects the layer (see below), so the name is plain text.
             var nameText = new TextBlock
             {
-                Text = (layer.Lineage != null ? "↳ " : "") + layer.Name + (layer.IsUnsaved ? " ●" : ""),
+                Text = layer.Name + (layer.IsUnsaved ? " ●" : ""),
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center,
                 FontWeight = isActive ? FontWeight.SemiBold : FontWeight.Normal,
@@ -1048,21 +1107,7 @@ namespace RasterField
             };
             ToolTip.SetTip(nameText, LayerTip(layer.Name, layer.Lineage, layer.IsUnsaved, layer.IsStreaming));
 
-            var upBtn = IconButton(LayerIcon.Up);
-            upBtn.IsEnabled = _view.CanMoveLayerUp(layer);
-            upBtn.Click += (_, _) => RunLayerActionSafely(() => _view.MoveLayerUp(layer));
-            var downBtn = IconButton(LayerIcon.Down);
-            downBtn.IsEnabled = _view.CanMoveLayerDown(layer);
-            downBtn.Click += (_, _) => RunLayerActionSafely(() => _view.MoveLayerDown(layer));
-            var menuBtn = IconButton(LayerIcon.More);
-            // Avalonia only opens a ContextMenu on the control it is attached to, so the ⋮ button
-            // and the card's right-click each get their own instance of the same menu.
-            var buttonMenu = BuildRasterContextMenu(layer);
-            menuBtn.ContextMenu = buttonMenu;
-            menuBtn.Click += (_, _) => buttonMenu.Open(menuBtn);
-            var menu = BuildRasterContextMenu(layer);
-
-            var card = BuildLayerCard(visBox, nameText, upBtn, downBtn, menuBtn, isActive, BuildRasterLayerRow(layer));
+            var card = BuildLayerCard(layer, visBox, LayerLabel(AppTheme.Icons.Raster, layer.Lineage != null, nameText), () => BuildRasterContextMenu(layer), isActive, BuildRasterLayerRow(layer));
             // A left click anywhere on the card selects the layer; its buttons, checkbox and slider
             // handle their own presses first (those arrive here already handled).
             card.Cursor = new Cursor(StandardCursorType.Hand);
@@ -1071,7 +1116,6 @@ namespace RasterField
                 if (e.Handled || !e.GetCurrentPoint(card).Properties.IsLeftButtonPressed || isActive) return;
                 RunLayerActionSafely(() => _view.SetActiveLayer(layer));
             };
-            card.ContextMenu = menu;
             _layersPanel.Children.Add(card);
         }
 
@@ -1093,8 +1137,8 @@ namespace RasterField
             row.Children.Add(opacity);
             row.Children.Add(percent);
             if (layer.BlendMode != LayerBlendMode.Normal)
-                row.Children.Add(new TextBlock { Text = "◐ " + T(layer.BlendMode.ToString()), Foreground = AppTheme.TextSecondary, FontSize = AppTheme.FontCaption, VerticalAlignment = VerticalAlignment.Center });
-            if (layer.IsStreaming) row.Children.Add(new TextBlock { Text = "⇶ " + T("streaming"), Foreground = AppTheme.TextSecondary, VerticalAlignment = VerticalAlignment.Center, FontSize = AppTheme.FontCaption });
+                row.Children.Add(new TextBlock { Text = T(layer.BlendMode.ToString()), Foreground = AppTheme.TextSecondary, FontSize = AppTheme.FontCaption, VerticalAlignment = VerticalAlignment.Center });
+            if (layer.IsStreaming) row.Children.Add(new TextBlock { Text = T("streaming"), Foreground = AppTheme.TextSecondary, VerticalAlignment = VerticalAlignment.Center, FontSize = AppTheme.FontCaption });
             if (layer.Recipe != null)
             {
                 var gear = IconButton(LayerIcon.Recompute);
@@ -1112,9 +1156,15 @@ namespace RasterField
             return row;
         }
 
+        private static MenuItem Item(string header, Action run)
+        {
+            var item = new MenuItem { Header = header };
+            item.Click += (_, _) => run();
+            return item;
+        }
+
         private ContextMenu BuildRasterContextMenu(RasterLayer layer)
         {
-            MenuItem Item(string header, Action run) { var mi = new MenuItem { Header = header }; mi.Click += (_, _) => run(); return mi; }
             void Activate() => _view.SetActiveLayer(layer);
             var menu = new ContextMenu();
             menu.Items.Add(Item(T("Zoom to layer"), () => { var b = layer.Document.GeoReference.WorldBounds(); _view.ZoomToWorld(b.MinX, b.MinY, b.MaxX, b.MaxY); }));
@@ -1124,8 +1174,8 @@ namespace RasterField
             menu.Items.Add(Item(T("Generate contours…"), () => { Activate(); _ = GenerateContoursAsync(); }));
             menu.Items.Add(Item(T("Bézier-patch subdivision…"), () => { Activate(); _ = BezierSubdivisionAsync(); }));
             menu.Items.Add(Item(T("Filter (convolution)…"), () => { Activate(); _ = FilterAsync(); }));
-            menu.Items.Add(Item(T("Hillshade"), () => { Activate(); _ = ComputeTerrainAsync(TerrainProduct.Hillshade); }));
-            menu.Items.Add(Item(T("Slope"), () => { Activate(); _ = ComputeTerrainAsync(TerrainProduct.Slope); }));
+            menu.Items.Add(Item(T("Hillshade"), () => { Activate(); _ = ComputeTerrainAsync("hillshade", T("Hillshade")); }));
+            menu.Items.Add(Item(T("Slope"), () => { Activate(); _ = ComputeTerrainAsync("slope", T("Slope")); }));
             if (layer.Recipe != null)
                 menu.Items.Add(Item(T("Parameters / recompute…"), () => _ = EditRecipeAsync(layer)));
             menu.Items.Add(new Separator());
@@ -1140,7 +1190,6 @@ namespace RasterField
 
         private ContextMenu BuildVectorContextMenu(VectorLayer layer)
         {
-            MenuItem Item(string header, Action run) { var mi = new MenuItem { Header = header }; mi.Click += (_, _) => run(); return mi; }
             var menu = new ContextMenu();
             menu.Items.Add(Item(T("Zoom to layer"), () => { if (layer.Extent() is { } e) _view.ZoomToWorld(e.MinX, e.MinY, e.MaxX, e.MaxY); }));
             var firstLine = layer.Document.Objects.OfType<VectorPolyline>().FirstOrDefault(l => l.Points.Count >= 2);
@@ -1165,7 +1214,7 @@ namespace RasterField
             string tip = name;
             if (lineage != null) tip += "\n" + T("Made from:") + " " + lineage;
             if (unsaved) tip += "\n● " + T("In memory only — not saved yet");
-            if (streaming) tip += "\n⇶ " + T("Large dataset, streamed from disk");
+            if (streaming) tip += "\n" + T("Large dataset, streamed from disk");
             return tip;
         }
 
@@ -1255,34 +1304,51 @@ namespace RasterField
             return b;
         }
 
-        /// <summary>Wraps one layer's row controls in a rounded card; the active raster layer gets an accent border and tint, every card a hover tint.</summary>
-        private static Border BuildLayerCard(Control visBox, Control name, Control upBtn, Control downBtn, Control menuBtn, bool isActive, Control? styleRow = null)
+        /// <summary>A layer's name behind its type icon, plus an arrow when it was derived from another layer.</summary>
+        private static DockPanel LayerLabel(Geometry type, bool derived, TextBlock name)
         {
-            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto,Auto"), ColumnSpacing = 2 };
-            Grid.SetColumn(visBox, 0);
-            Grid.SetColumn(name, 1);
-            Grid.SetColumn(upBtn, 2);
-            Grid.SetColumn(downBtn, 3);
-            Grid.SetColumn(menuBtn, 4);
-            row.Children.Add(visBox);
-            row.Children.Add(name);
-            row.Children.Add(upBtn);
-            row.Children.Add(downBtn);
-            row.Children.Add(menuBtn);
-
-            Control content = row;
-            if (styleRow != null)
+            var panel = new DockPanel { Margin = new Thickness(2, 0) };
+            foreach (var icon in derived ? new[] { type, AppTheme.Icons.Derived } : new[] { type })
             {
-                var stack = new StackPanel { Spacing = 0 };
-                stack.Children.Add(row);
-                stack.Children.Add(styleRow);
-                content = stack;
+                var shape = AppTheme.Icon(icon, stroke: 1.2);
+                shape.Opacity = 0.7;
+                shape.Margin = new Thickness(0, 0, 5, 0);
+                panel.Children.Add(shape);
+            }
+            panel.Children.Add(name);
+            return panel;
+        }
+
+        /// <summary>Wraps one layer's row controls in a rounded card; the active raster layer gets an accent border and tint, every card a hover tint.</summary>
+        private Border BuildLayerCard(object layer, Control visBox, Control name, Func<ContextMenu> buildMenu, bool isActive, Control styleRow)
+        {
+            Button Move(LayerIcon icon, bool enabled, Action<object> move)
+            {
+                var button = IconButton(icon);
+                button.IsEnabled = enabled;
+                button.Click += (_, _) => RunLayerActionSafely(() => move(layer));
+                return button;
+            }
+            var menuBtn = IconButton(LayerIcon.More);
+            // Avalonia only opens a ContextMenu on the control it is attached to, so the ⋮ button
+            // and the card's right-click each get their own instance of the same menu.
+            var buttonMenu = buildMenu();
+            menuBtn.ContextMenu = buttonMenu;
+            menuBtn.Click += (_, _) => buttonMenu.Open(menuBtn);
+
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto,Auto"), ColumnSpacing = 2 };
+            foreach (var control in new[] { visBox, name, Move(LayerIcon.Up, _view.CanMoveLayerUp(layer), _view.MoveLayerUp),
+                         Move(LayerIcon.Down, _view.CanMoveLayerDown(layer), _view.MoveLayerDown), menuBtn })
+            {
+                Grid.SetColumn(control, row.Children.Count);
+                row.Children.Add(control);
             }
 
             // Colours come from the "layerCard" / "active" styles (hover included), not local values.
             var card = new Border
             {
-                Child = content,
+                Child = new StackPanel { Children = { row, styleRow } },
+                ContextMenu = buildMenu(),
                 CornerRadius = new CornerRadius(8),
                 BorderThickness = new Thickness(1),
                 Padding = new Thickness(6, 5, 4, 5),
@@ -1336,7 +1402,7 @@ namespace RasterField
                     Text = c.Keys,
                     Foreground = AppTheme.TextSecondary,
                     FontSize = AppTheme.FontCaption,
-                    FontFeatures = new FontFeatureCollection { FontFeature.Parse("tnum") },
+                    FontFeatures = AppTheme.TabularDigits,
                     Margin = new Thickness(12, 0, 0, 0),
                     VerticalAlignment = VerticalAlignment.Center,
                 };

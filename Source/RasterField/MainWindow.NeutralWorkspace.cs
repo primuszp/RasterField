@@ -278,7 +278,7 @@ public sealed partial class MainWindow
                 if (ReferenceEquals(draft, _activeDesignDraft)) ClearDesign();
                 else { _designDrafts.Remove(draft); _designDraftSources.Remove(draft); }
                 foreach (var layer in _designOfflineLayers.Where(l => ReferenceEquals(l.DesignData, draft)).ToArray())
-                { _view.RemoveVectorLayer(_view.VectorLayers.ToList().IndexOf(layer)); _designOfflineLayers.Remove(layer); }
+                { _view.RemoveVectorLayer(layer); _designOfflineLayers.Remove(layer); }
                 RebuildDesignVariants();
             };
             _designVariants.Children.Add(new StackPanel { Spacing = 3, Children = { visible, summary, new WrapPanel { Children = { select, rename, discard } } } });

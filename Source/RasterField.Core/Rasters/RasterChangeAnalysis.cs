@@ -204,7 +204,6 @@ namespace RasterField.Rasters
                     lock (gate) total.Merge(local);
                 });
 
-            difference.InvalidateStatistics();
             return new RasterChangeResult(difference, total.Statistics, total.NoData, total.ThresholdCount, cellArea, total.CutVolume, total.FillVolume);
         }
 

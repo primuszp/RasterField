@@ -200,9 +200,6 @@ namespace RasterField
         /// <summary>All raster and vector layers in paint order (later entries are drawn in front).</summary>
         public IReadOnlyList<object> DrawOrder => _drawOrder;
 
-        /// <summary>Index of the active layer within <see cref="Layers"/>, or -1 when there are none.</summary>
-        public int ActiveLayerIndex => _activeLayerIndex;
-
         /// <summary>
         /// The layer every tool (selection, profile line, pointer value readout) and every
         /// display-setting method (<see cref="SetPalette"/>, <see cref="SetActiveBand"/>, …)
@@ -212,12 +209,6 @@ namespace RasterField
 
         /// <summary>Gets the active two-layer visual comparison mode.</summary>
         public RasterComparisonMode ComparisonMode => _comparisonMode;
-
-        /// <summary>Gets the first layer used by Swipe or Blink.</summary>
-        public RasterLayer? ComparisonFirst => _comparisonFirst;
-
-        /// <summary>Gets the second layer used by Swipe or Blink.</summary>
-        public RasterLayer? ComparisonSecond => _comparisonSecond;
 
         /// <summary>Gets the vertical Swipe divider as a fraction of the viewport width.</summary>
         public double SwipePosition => _swipePosition;
@@ -334,19 +325,18 @@ namespace RasterField
             }
 
             RefreshStreamingWindow();
-            InvalidateVisual();
-            RasterLoaded?.Invoke(this, EventArgs.Empty);
-            LayersChanged?.Invoke(this, EventArgs.Empty);
+            RaiseActiveChanged();
             return layer;
         }
 
-        /// <summary>Removes the layer at <paramref name="index"/>, disposing its streaming reader/bitmap.</summary>
-        public void RemoveLayer(int index)
+        /// <summary>Removes this exact raster dataset from the view, disposing its streaming reader/bitmap.</summary>
+        public void RemoveLayer(RasterLayer layer)
         {
-            if ((uint)index >= (uint)_layers.Count) return;
-            if (!_layers[index].IsFrame) RecordUndo("Remove layer");
+            ArgumentNullException.ThrowIfNull(layer);
+            int index = _layers.IndexOf(layer);
+            if (index < 0) return;
+            if (!layer.IsFrame) RecordUndo("Remove layer");
 
-            var layer = _layers[index];
             var oldActive = ActiveLayer;
             if (ReferenceEquals(layer, _comparisonFirst) || ReferenceEquals(layer, _comparisonSecond))
                 StopComparison();
@@ -369,17 +359,7 @@ namespace RasterField
             RefreshStreamingWindow();
             ScheduleSmoothOverlay();
 
-            InvalidateVisual();
-            RasterLoaded?.Invoke(this, EventArgs.Empty);
-            LayersChanged?.Invoke(this, EventArgs.Empty);
-        }
-
-        /// <summary>Removes this exact raster dataset from the view.</summary>
-        public void RemoveLayer(RasterLayer layer)
-        {
-            ArgumentNullException.ThrowIfNull(layer);
-            int index = _layers.IndexOf(layer);
-            if (index >= 0) RemoveLayer(index);
+            RaiseActiveChanged();
         }
 
         /// <summary>
@@ -387,9 +367,11 @@ namespace RasterField
         /// scale) so the same real-world area stays visible, converted into the new active
         /// layer's own pixel-cell coordinate system.
         /// </summary>
-        public void SetActiveLayerIndex(int index)
+        public void SetActiveLayer(RasterLayer layer)
         {
-            if ((uint)index >= (uint)_layers.Count || index == _activeLayerIndex) return;
+            ArgumentNullException.ThrowIfNull(layer);
+            int index = _layers.IndexOf(layer);
+            if (index < 0 || index == _activeLayerIndex) return;
 
             var oldActive = ActiveLayer;
             _activeLayerIndex = index;
@@ -405,47 +387,14 @@ namespace RasterField
 
             RefreshStreamingWindow();
             ScheduleSmoothOverlay();
-            InvalidateVisual();
-            RasterLoaded?.Invoke(this, EventArgs.Empty);
-            LayersChanged?.Invoke(this, EventArgs.Empty);
+            RaiseActiveChanged();
         }
 
-        /// <summary>
-        /// Makes the specified loaded layer active.  This identity-based overload is intended
-        /// for UI code: a layer card keeps referring to its own dataset even if another action
-        /// has reordered the stack before the UI has had a chance to redraw.
-        /// </summary>
-        public void SetActiveLayer(RasterLayer layer)
-        {
-            ArgumentNullException.ThrowIfNull(layer);
-            SetActiveLayerIndex(_layers.IndexOf(layer));
-        }
+        /// <summary>Moves this exact raster or vector layer one position higher in the shared stack.</summary>
+        public void MoveLayerUp(object layer) => MoveInDrawOrder(layer, +1);
 
-        /// <summary>Moves the layer at <paramref name="index"/> one position higher (drawn more on top).</summary>
-        public void MoveLayerUp(int index)
-        {
-            if ((uint)index < (uint)_layers.Count) MoveInDrawOrder(_layers[index], +1);
-        }
-
-        /// <summary>Moves the layer at <paramref name="index"/> one position lower (drawn more toward the back).</summary>
-        public void MoveLayerDown(int index)
-        {
-            if ((uint)index < (uint)_layers.Count) MoveInDrawOrder(_layers[index], -1);
-        }
-
-        /// <summary>Moves this exact dataset one position higher in the display stack.</summary>
-        public void MoveLayerUp(RasterLayer layer)
-        {
-            ArgumentNullException.ThrowIfNull(layer);
-            MoveInDrawOrder(layer, +1);
-        }
-
-        /// <summary>Moves this exact dataset one position lower in the display stack.</summary>
-        public void MoveLayerDown(RasterLayer layer)
-        {
-            ArgumentNullException.ThrowIfNull(layer);
-            MoveInDrawOrder(layer, -1);
-        }
+        /// <summary>Moves this exact raster or vector layer one position lower in the shared stack.</summary>
+        public void MoveLayerDown(object layer) => MoveInDrawOrder(layer, -1);
 
         /// <summary>Whether the exact layer can move one slot toward the front of the shared stack.</summary>
         public bool CanMoveLayerUp(object layer) => _drawOrder.IndexOf(layer) is int index && index >= 0 && index < _drawOrder.Count - 1;
@@ -466,26 +415,17 @@ namespace RasterField
             LayersChanged?.Invoke(this, EventArgs.Empty);
         }
 
-        /// <summary>Shows or hides the layer at <paramref name="index"/> without removing it.</summary>
-        public void SetLayerVisible(int index, bool visible)
+        /// <summary>Shows or hides this exact raster layer without removing it.</summary>
+        public void SetLayerVisible(RasterLayer layer, bool visible)
         {
-            if ((uint)index >= (uint)_layers.Count) return;
-            var layer = _layers[index];
-            if (layer.IsVisible == visible) return;
+            ArgumentNullException.ThrowIfNull(layer);
+            if (layer.IsVisible == visible || !_layers.Contains(layer)) return;
 
             RecordUndo("Layer visibility");
             layer.IsVisible = visible;
             if (visible) RefreshStreamingWindow(); // a hidden streaming layer's window goes stale while skipped
             InvalidateVisual();
             LayersChanged?.Invoke(this, EventArgs.Empty);
-        }
-
-        /// <summary>Changes visibility for this exact dataset, independent of its current stack index.</summary>
-        public void SetLayerVisible(RasterLayer layer, bool visible)
-        {
-            ArgumentNullException.ThrowIfNull(layer);
-            int index = _layers.IndexOf(layer);
-            if (index >= 0) SetLayerVisible(index, visible);
         }
 
         // ---- vector layers ------------------------------------------------------------
@@ -522,120 +462,49 @@ namespace RasterField
             return layer;
         }
 
-        /// <summary>Removes the vector layer at <paramref name="index"/>.</summary>
-        public void RemoveVectorLayer(int index)
+        /// <summary>Removes this exact vector dataset from the view.</summary>
+        public void RemoveVectorLayer(VectorLayer layer)
         {
-            if ((uint)index >= (uint)_vectorLayers.Count) return;
-            var layer = _vectorLayers[index];
+            ArgumentNullException.ThrowIfNull(layer);
+            if (!_vectorLayers.Contains(layer)) return;
             RecordUndo("Remove vector layer");
-            _vectorLayers.RemoveAt(index);
+            _vectorLayers.Remove(layer);
             _drawOrder.Remove(layer);
             EnsureFrame(null);
             InvalidateVisual();
             LayersChanged?.Invoke(this, EventArgs.Empty);
         }
 
-        /// <summary>Removes this exact vector dataset from the view.</summary>
-        public void RemoveVectorLayer(VectorLayer layer)
+        /// <summary>Shows or hides this exact vector layer without removing it.</summary>
+        public void SetVectorLayerVisible(VectorLayer layer, bool visible)
         {
             ArgumentNullException.ThrowIfNull(layer);
-            int index = _vectorLayers.IndexOf(layer);
-            if (index >= 0) RemoveVectorLayer(index);
-        }
-
-        /// <summary>Shows or hides the vector layer at <paramref name="index"/> without removing it.</summary>
-        public void SetVectorLayerVisible(int index, bool visible)
-        {
-            if ((uint)index >= (uint)_vectorLayers.Count) return;
-            var layer = _vectorLayers[index];
-            if (layer.IsVisible == visible) return;
+            if (layer.IsVisible == visible || !_vectorLayers.Contains(layer)) return;
             RecordUndo("Layer visibility");
             layer.IsVisible = visible;
             InvalidateVisual();
             LayersChanged?.Invoke(this, EventArgs.Empty);
         }
 
-        public void SetVectorLayerVisible(VectorLayer layer, bool visible)
-        {
-            ArgumentNullException.ThrowIfNull(layer);
-            int index = _vectorLayers.IndexOf(layer);
-            if (index >= 0) SetVectorLayerVisible(index, visible);
-        }
-
-        /// <summary>Sets the colour every object in the vector layer at <paramref name="index"/> is drawn with.</summary>
-        public void SetVectorLayerColor(int index, Color color)
-        {
-            if ((uint)index >= (uint)_vectorLayers.Count || _vectorLayers[index].Color == color) return;
-            RecordUndo("Vector colour");
-            _vectorLayers[index].Color = color;
-            InvalidateVisual();
-        }
-
+        /// <summary>Sets the colour every object of a vector layer is drawn with.</summary>
         public void SetVectorLayerColor(VectorLayer layer, Color color)
         {
             ArgumentNullException.ThrowIfNull(layer);
-            int index = _vectorLayers.IndexOf(layer);
-            if (index >= 0) SetVectorLayerColor(index, color);
-        }
-
-        /// <summary>Sets the line width (points) every object in the vector layer at <paramref name="index"/> is drawn with.</summary>
-        public void SetVectorLayerLineWidth(int index, double width)
-        {
-            if ((uint)index >= (uint)_vectorLayers.Count || !(width > 0)) return;
-            RecordUndo("Line width", "width:" + index);
-            _vectorLayers[index].LineWidth = width;
+            if (layer.Color == color || !_vectorLayers.Contains(layer)) return;
+            RecordUndo("Vector colour");
+            layer.Color = color;
             InvalidateVisual();
         }
 
+        /// <summary>Sets the line width (points) every object of a vector layer is drawn with.</summary>
         public void SetVectorLayerLineWidth(VectorLayer layer, double width)
         {
             ArgumentNullException.ThrowIfNull(layer);
             int index = _vectorLayers.IndexOf(layer);
-            if (index >= 0) SetVectorLayerLineWidth(index, width);
-        }
-
-        /// <summary>Sets the palette used to colourise a SPECIFIC raster layer (not necessarily the active one).</summary>
-        public void SetLayerPalette(int index, Palette palette)
-        {
-            if ((uint)index >= (uint)_layers.Count || palette == null) return;
-            var layer = _layers[index];
-            if (layer.Colorizer == null) return;
-            RecordUndo("Palette");
-            layer.Colorizer.Palette = palette;
-            RebuildLayerBitmap(layer);
-            if (index == _activeLayerIndex) LayersChanged?.Invoke(this, EventArgs.Empty);
-        }
-
-        /// <summary>Changes the palette for this exact dataset, independent of its current stack index.</summary>
-        public void SetLayerPalette(RasterLayer layer, Palette palette)
-        {
-            ArgumentNullException.ThrowIfNull(layer);
-            int index = _layers.IndexOf(layer);
-            if (index >= 0) SetLayerPalette(index, palette);
-        }
-
-        /// <summary>Moves the vector layer at <paramref name="index"/> one position higher (drawn more on top, among vector layers).</summary>
-        public void MoveVectorLayerUp(int index)
-        {
-            if ((uint)index < (uint)_vectorLayers.Count) MoveInDrawOrder(_vectorLayers[index], +1);
-        }
-
-        /// <summary>Moves the vector layer at <paramref name="index"/> one position lower.</summary>
-        public void MoveVectorLayerDown(int index)
-        {
-            if ((uint)index < (uint)_vectorLayers.Count) MoveInDrawOrder(_vectorLayers[index], -1);
-        }
-
-        public void MoveVectorLayerUp(VectorLayer layer)
-        {
-            ArgumentNullException.ThrowIfNull(layer);
-            MoveInDrawOrder(layer, +1);
-        }
-
-        public void MoveVectorLayerDown(VectorLayer layer)
-        {
-            ArgumentNullException.ThrowIfNull(layer);
-            MoveInDrawOrder(layer, -1);
+            if (index < 0 || !(width > 0)) return;
+            RecordUndo("Line width", "width:" + index);
+            layer.LineWidth = width;
+            InvalidateVisual();
         }
 
         private static RasterLayer CreateLayer(ErsDocument document, string name, IRasterSource? source = null,
@@ -649,16 +518,36 @@ namespace RasterField
                 layer.Source = source;
                 return layer;
             }
-            if (document.Bands.Count == 0)
-            {
-                if (document.IsLargeDataset)
-                {
-                    layer.SourceFactory ??= document.OpenSource;
-                    layer.Source = layer.SourceFactory();
-                }
-                else document.LoadRaster();
-            }
+            OpenContent(layer, document);
             return layer;
+        }
+
+        /// <summary>Opens a large dataset for windowed reads, or loads the bands of a smaller one that has none yet.</summary>
+        private static void OpenContent(RasterLayer layer, ErsDocument document)
+        {
+            if (document.Bands.Count > 0) return;
+            if (document.IsLargeDataset)
+            {
+                layer.SourceFactory ??= document.OpenSource;
+                layer.Source = layer.SourceFactory();
+            }
+            else document.LoadRaster();
+        }
+
+        /// <summary>The default look of a band: the 2–98 % stretch, no-data transparent.</summary>
+        private static RasterColorizer DefaultColorizer(Raster raster, Palette? palette)
+        {
+            var colorizer = RasterColorizer.Percentile(raster, palette ?? BuiltInPalettes.Elevation, 2.0, 98.0);
+            colorizer.NoDataColor = ColorRgba.Transparent;
+            return colorizer;
+        }
+
+        /// <summary>Redraws and tells the window that the active dataset and the layer list may have changed.</summary>
+        private void RaiseActiveChanged()
+        {
+            InvalidateVisual();
+            RasterLoaded?.Invoke(this, EventArgs.Empty);
+            LayersChanged?.Invoke(this, EventArgs.Empty);
         }
 
         private void InitializeLayerDisplay(RasterLayer layer, Palette? palette)
@@ -667,17 +556,12 @@ namespace RasterField
 
             if (layer.Source != null)
             {
-                Raster overview = layer.Source.ReadOverview(1024, 1024);
-                Palette chosen = palette ?? BuiltInPalettes.Elevation;
-                layer.Colorizer = RasterColorizer.Percentile(overview, chosen, 2.0, 98.0);
-                layer.Colorizer.NoDataColor = ColorRgba.Transparent;
+                layer.Colorizer = DefaultColorizer(layer.Source.ReadOverview(1024, 1024), palette);
             }
             else
             {
                 layer.Raster = layer.Document.Band ?? throw new InvalidOperationException("The dataset has no raster band.");
-                Palette chosen = palette ?? BuiltInPalettes.Elevation;
-                layer.Colorizer = RasterColorizer.Percentile(layer.Raster, chosen, 2.0, 98.0);
-                layer.Colorizer.NoDataColor = ColorRgba.Transparent;
+                layer.Colorizer = DefaultColorizer(layer.Raster, palette);
                 layer.BitmapOriginX = 0; layer.BitmapOriginY = 0; layer.BitmapStep = 1.0;
                 RebuildLayerBitmap(layer);
             }
@@ -707,8 +591,8 @@ namespace RasterField
 
         private static double AverageWorldPerCell(RasterGeoReference geo)
         {
-            var (_, b, c, _, e, f) = geo.GeoTransform;
-            return (Math.Sqrt(b * b + e * e) + Math.Sqrt(c * c + f * f)) / 2.0;
+            var (x, y) = geo.CellSize;
+            return (x + y) / 2.0;
         }
 
         // ---- backward-compatible single-document surface (delegates to ActiveLayer) --------
@@ -745,22 +629,17 @@ namespace RasterField
             RecordUndo("Band");
             layer.ActiveBand = index;
 
-            Palette palette = layer.Colorizer?.Palette ?? BuiltInPalettes.Elevation;
-
             if (layer.Source != null)
             {
                 layer.WindowRaster = null; // force a re-read at the new band on the next refresh
-                Raster overview = layer.Source.ReadOverview(1024, 1024, layer.ActiveBand);
-                layer.Colorizer = RasterColorizer.Percentile(overview, palette, 2.0, 98.0);
-                layer.Colorizer.NoDataColor = ColorRgba.Transparent;
+                layer.Colorizer = DefaultColorizer(layer.Source.ReadOverview(1024, 1024, layer.ActiveBand), layer.Colorizer?.Palette);
                 RefreshStreamingWindow();
                 InvalidateVisual();
             }
             else if (layer.Document.Bands.Count > layer.ActiveBand)
             {
                 layer.Raster = layer.Document.Bands[layer.ActiveBand];
-                layer.Colorizer = RasterColorizer.Percentile(layer.Raster, palette, 2.0, 98.0);
-                layer.Colorizer.NoDataColor = ColorRgba.Transparent;
+                layer.Colorizer = DefaultColorizer(layer.Raster, layer.Colorizer?.Palette);
                 RebuildLayerBitmap(layer);
             }
 
@@ -1015,13 +894,6 @@ namespace RasterField
             return gsd.Value * screenDpi / metersPerInch;
         }
 
-        /// <summary>Use smooth (bilinear) interpolation instead of nearest-neighbour when magnified.</summary>
-        public bool SmoothScaling
-        {
-            get => DisplayResampling != DisplayResampling.Nearest;
-            set => DisplayResampling = value ? DisplayResampling.Bilinear : DisplayResampling.Nearest;
-        }
-
         private DisplayResampling _displayResampling = DisplayResampling.Nearest;
 
         /// <summary>
@@ -1219,15 +1091,7 @@ namespace RasterField
             layer.Document = document;
             if (name != null) layer.Name = name;
             layer.SourceFactory = null;
-            if (document.Bands.Count == 0)
-            {
-                if (document.IsLargeDataset)
-                {
-                    layer.SourceFactory = document.OpenSource;
-                    layer.Source = layer.SourceFactory();
-                }
-                else document.LoadRaster();
-            }
+            OpenContent(layer, document);
             layer.ActiveBand = Math.Min(layer.ActiveBand, Math.Max(0, layer.BandCount - 1));
             layer.Raster = layer.Source == null ? document.Bands[layer.ActiveBand] : null;
             if (!layer.CanShowRgbComposite) layer.ShowRgbComposite = false;
@@ -1305,9 +1169,7 @@ namespace RasterField
             _hasSelection = false;
             ClearHistory();
             _needsFit = true;
-            InvalidateVisual();
-            RasterLoaded?.Invoke(this, EventArgs.Empty);
-            LayersChanged?.Invoke(this, EventArgs.Empty);
+            RaiseActiveChanged();
         }
 
         // ---- Bézier display overlay -------------------------------------------------
@@ -1416,15 +1278,6 @@ namespace RasterField
 
         // ---- loading ----------------------------------------------------------------
 
-        /// <summary>
-        /// Loads an <c>.ers</c> dataset as the view's <i>sole</i> layer — any existing layers are
-        /// discarded first. Use <see cref="AddLayerFromPath"/> to add a source alongside what is
-        /// already loaded. Auto-stretches (2–98%) and fits it to the control. A dataset over
-        /// <see cref="ErsDocument.LargeDatasetCellThreshold"/> cells is <i>not</i> read into
-        /// memory here — see <see cref="IsStreaming"/>.
-        /// </summary>
-        public void LoadErs(string ersPath, Palette? palette = null) => LoadRaster(ersPath, palette);
-
         /// <summary>Loads an ERS or GeoTIFF dataset as the view's sole raster layer.</summary>
         public void LoadRaster(string path, Palette? palette = null)
         {
@@ -1447,13 +1300,6 @@ namespace RasterField
             if (!document.IsLargeDataset) document.LoadRaster();
             SetDocumentCore(document, palette, Path.GetFileNameWithoutExtension(path));
         }
-
-        /// <summary>
-        /// Displays <paramref name="document"/> as the view's <i>sole</i> layer — any existing
-        /// layers are discarded first. Use <see cref="AddLayer"/> to add a source alongside what
-        /// is already loaded.
-        /// </summary>
-        public void SetDocument(ErsDocument document, Palette? palette = null) => SetDocumentCore(document, palette, null);
 
         private void SetDocumentCore(ErsDocument document, Palette? palette, string? name,
             IRasterSource? source = null, Func<IRasterSource>? sourceFactory = null)
@@ -1897,7 +1743,8 @@ namespace RasterField
                 _layers.Contains(_comparisonFirst) && _layers.Contains(_comparisonSecond);
             if (active == null || (!comparisonValid && !_layers.Any(l => l.IsVisible && l.Bitmap != null)))
             {
-                var text = new FormattedText(L.T("Drop .ers / .tif / .tiff / .erv / .geojson / .csv / .rfproj files here, or File ▸ Open…"),
+                if (active == null || _layers.Any(l => l.IsVisible)) return; // empty (the window offers Open) or still loading
+                var text = new FormattedText(L.T("Every raster layer is hidden."),
                     System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
                     Typeface.Default, 13, AppTheme.TextSecondary);
                 context.DrawText(text, new Point((Bounds.Width - text.Width) / 2, (Bounds.Height - text.Height) / 2));
@@ -1947,20 +1794,12 @@ namespace RasterField
             string hintText = L.F("zoom {0:0.###}×", _scale) + "  ·  " + L.F(_layers.Count == 1 ? "{0} layer" : "{0} layers", _layers.Count);
             if (_vectorLayers.Count > 0) hintText += " " + L.F("+ {0} vector", _vectorLayers.Count);
             if (active.IsStreaming) hintText += "  " + (_streamRefreshBusy ? L.T("(streaming · loading…)") : L.T("(streaming)"));
-            double? gsd = GroundSampleDistance;
-            if (gsd.HasValue)
-            {
-                string unit = L.UnitName(active.Document.Header.CoordinateSpace.EffectiveUnits);
-                hintText += $"   ·   {FormatDistance(gsd.Value)} {unit}/px";
-                double? denom = MapScaleDenominator(EffectiveDpi());
-                if (denom.HasValue) hintText += $"   ·   1 : {FormatScale(denom.Value)}";
-            }
 
             var hint = new FormattedText(hintText,
                 System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
                 Typeface.Default, 10.5, new SolidColorBrush(Color.FromRgb(0xE2, 0xE5, 0xEA)));
             var hintBox = new Rect(10, Bounds.Height - hint.Height - 16, hint.Width + 16, hint.Height + 8);
-            context.FillRectangle(new SolidColorBrush(Color.FromArgb(150, 0x15, 0x18, 0x1D)), hintBox, 6);
+            context.FillRectangle(new SolidColorBrush(Color.FromArgb(200, 0x2E, 0x34, 0x3E)), hintBox, 6);
             context.DrawText(hint, new Point(hintBox.X + 8, hintBox.Y + 4));
         }
 
@@ -2304,11 +2143,9 @@ namespace RasterField
 
             if (Document != null)
             {
-                var (_, b, c, _, e, f) = Document.GeoReference.GeoTransform;
-                double worldW = Math.Sqrt(b * b + e * e) * w;
-                double worldH = Math.Sqrt(c * c + f * f) * h;
+                var (cellX, cellY) = Document.GeoReference.CellSize;
                 string unit = L.UnitName(Document.Header.CoordinateSpace.EffectiveUnits);
-                label += $"   ({FormatDistance(worldW)} × {FormatDistance(worldH)} {unit})";
+                label += $"   ({FormatDistance(cellX * w)} × {FormatDistance(cellY * h)} {unit})";
             }
 
             var text = new FormattedText(label, System.Globalization.CultureInfo.InvariantCulture,
@@ -2461,20 +2298,10 @@ namespace RasterField
             _selX0 = x0; _selX1 = x1; _selY0 = y0; _selY1 = y1;
         }
 
-        /// <summary>Best available screen DPI (96 &#215; the platform's render scaling), falling back to 96.</summary>
-        private double EffectiveDpi() => (this.GetVisualRoot() as TopLevel)?.RenderScaling is double s ? s * 96.0 : 96.0;
-
         private static string FormatDistance(double metersPerPixel) =>
             metersPerPixel >= 1
                 ? metersPerPixel.ToString("0.##", System.Globalization.CultureInfo.CurrentCulture)
                 : metersPerPixel.ToString("0.####", System.Globalization.CultureInfo.CurrentCulture);
-
-        private static string FormatScale(double denominator) =>
-            denominator >= 1_000_000
-                ? (denominator / 1_000_000.0).ToString("0.##", System.Globalization.CultureInfo.CurrentCulture) + "M"
-                : denominator >= 1000
-                ? (denominator / 1000.0).ToString("0.#", System.Globalization.CultureInfo.CurrentCulture) + "k"
-                : denominator.ToString("0", System.Globalization.CultureInfo.CurrentCulture);
 
         private void DrawGrid(DrawingContext context, RasterLayer active)
         {

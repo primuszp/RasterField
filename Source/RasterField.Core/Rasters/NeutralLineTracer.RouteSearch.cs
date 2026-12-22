@@ -24,7 +24,7 @@ namespace RasterField.Rasters
                 throw new ArgumentOutOfRangeException(nameof(options));
             var surface = CreateSurface(raster, geo);
             cancellationToken.ThrowIfCancellationRequested();
-            double z0 = 0;
+            double z0;
             double? required = null;
             int expanded = 0;
             if (!surface.At(startX, startY, out z0, out _, out _) || !surface.At(endX, endY, out double endZ, out _, out _))

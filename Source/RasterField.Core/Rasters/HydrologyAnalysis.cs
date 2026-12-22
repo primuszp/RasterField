@@ -35,41 +35,35 @@ namespace RasterField.Rasters
             int w = elevation.Width, h = elevation.Height;
             var output = new Raster(w, h, noDataValue: -1);
 
-            for (int r = 0; r < h; r++)
+            float[] samples = elevation.Samples;
+            var directions = D8FlowGraph.Directions;
+            var distances = Array.ConvertAll(directions, d => d.Dx == 0 ? cellSizeY : d.Dy == 0 ? cellSizeX
+                : Math.Sqrt(cellSizeX * cellSizeX + cellSizeY * cellSizeY));
+
+            ParallelRows.For(h, r =>
             {
                 for (int c = 0; c < w; c++)
                 {
-                    float z = elevation[r, c];
+                    float z = samples[r * w + c];
                     if (elevation.IsNoData(z)) { output.SetValueFast(r, c, float.NaN); continue; }
 
-                    int bestCode = 0;
-                    double bestSlope = 0.0; // strictly positive required: must be a genuine descent
-
-                    foreach (var (code, dx, dy) in D8FlowGraph.Directions)
+                    int bestCode = 0; // a sink unless some neighbour is a genuine descent
+                    double bestSlope = 0.0;
+                    for (int i = 0; i < directions.Length; i++)
                     {
+                        var (code, dx, dy) = directions[i];
                         int nc = c + dx, nr = r + dy;
                         if ((uint)nc >= (uint)w || (uint)nr >= (uint)h) continue;
 
-                        float nz = elevation[nr, nc];
-                        if (elevation.IsNoData(nz)) continue;
-                        if (nz >= z) continue;
-
-                        double dist = (dx != 0 && dy != 0)
-                            ? Math.Sqrt(cellSizeX * cellSizeX + cellSizeY * cellSizeY)
-                            : (dx != 0 ? cellSizeX : cellSizeY);
-                        double slope = ((double)z - nz) / dist;
-
+                        float nz = samples[nr * w + nc];
+                        if (!(nz < z) || elevation.IsNoData(nz)) continue;
+                        double slope = ((double)z - nz) / distances[i];
                         if (slope > bestSlope) { bestSlope = slope; bestCode = code; }
                     }
-
-                    // bestCode stays 0 (with bestSlope still 0) for a genuine sink; distinguish
-                    // "no downhill neighbour" (0) from "unset" is unnecessary here since both
-                    // cases correctly want the sink code 0.
                     output.SetValueFast(r, c, bestCode);
                 }
-            }
+            });
 
-            output.InvalidateStatistics();
             return output;
         }
 

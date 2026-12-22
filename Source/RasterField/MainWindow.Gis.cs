@@ -214,26 +214,12 @@ namespace RasterField
             IReadOnlyList<(double X, double Y)>? polygon = choice.Value.Zone
                 ? _view.CurrentPath.ToList()
                 : null;
-            using var cancellation = new CancellationTokenSource();
-            try
+            await RunBusyAsync(T("Computing ΔZ and volumes…"), T("Raster comparison failed"), T("Raster comparison cancelled."), token => Task.Run(
+                () => first.Raster != null && second.Raster != null
+                    ? RasterChangeAnalysis.Compute(first.Raster, second.Raster, first.Document.GeoReference, choice.Value.Threshold, polygon, token)
+                    : ComputeStreamingChangeSummary(first, second, choice.Value.Threshold, polygon, token), token), async result =>
             {
-                SetBusy(true, T("Computing ΔZ and volumes…"), cancellation);
-                RasterChangeResult? materialized = null;
-                RasterChangeSummary result;
-                if (first.Raster != null && second.Raster != null)
-                {
-                    materialized = await Task.Run(() => RasterChangeAnalysis.Compute(
-                        first.Raster, second.Raster, first.Document.GeoReference,
-                        choice.Value.Threshold, polygon, cancellation.Token), cancellation.Token);
-                    result = materialized;
-                }
-                else
-                {
-                    result = await Task.Run(() => ComputeStreamingChangeSummary(
-                        first, second, choice.Value.Threshold, polygon, cancellation.Token), cancellation.Token);
-                }
-                SetBusy(false);
-
+                var materialized = result as RasterChangeResult;
                 string unit = L.UnitName(first.Document.Header.CoordinateSpace.EffectiveUnits);
                 string scope = polygon == null ? T("Entire aligned grid") : T("Finished map zone");
                 if (materialized != null)
@@ -257,17 +243,7 @@ namespace RasterField
                     scope, result.Minimum, result.Maximum, result.Mean, result.StandardDeviation,
                     choice.Value.Threshold, result.ThresholdArea, result.ThresholdCellCount,
                     result.CutVolume, unit, result.FillVolume, result.NetVolume));
-            }
-            catch (OperationCanceledException)
-            {
-                SetBusy(false);
-                Flash(T("Raster comparison cancelled."));
-            }
-            catch (Exception ex)
-            {
-                SetBusy(false);
-                await MessageAsync(T("Raster comparison failed"), ex.Message);
-            }
+            });
         }
 
         private static RasterChangeSummary ComputeStreamingChangeSummary(
@@ -725,7 +701,7 @@ namespace RasterField
             {
                 Text = text,
                 TextWrapping = TextWrapping.Wrap,
-                FontFeatures = new FontFeatureCollection { FontFeature.Parse("tnum") },
+                FontFeatures = AppTheme.TabularDigits,
             };
         }
 

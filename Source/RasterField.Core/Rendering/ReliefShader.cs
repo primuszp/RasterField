@@ -38,26 +38,19 @@ namespace RasterField.Rendering
             if (azimuths.Length == 0) throw new ArgumentException("At least one azimuth is required.", nameof(azimuths));
 
             int w = elevation.Width, h = elevation.Height;
-            var sum = new double[w * h];
-            var count = new int[w * h];
-
-            foreach (double az in azimuths)
-            {
-                Raster shade = TerrainAnalysis.Hillshade(elevation, cellSizeX, cellSizeY, az, altitudeDegrees, zFactor);
-                for (int i = 0; i < sum.Length; i++)
-                {
-                    float v = shade.Samples[i];
-                    if (shade.IsNoData(v)) continue;
-                    sum[i] += v;
-                    count[i]++;
-                }
-            }
-
+            var shades = Array.ConvertAll(azimuths, az =>
+                TerrainAnalysis.Hillshade(elevation, cellSizeX, cellSizeY, az, altitudeDegrees, zFactor).Samples);
             var output = new Raster(w, h, double.NaN);
-            for (int i = 0; i < sum.Length; i++)
-                output.Samples[i] = count[i] > 0 ? (float)(sum[i] / count[i]) : float.NaN;
-
-            output.InvalidateStatistics();
+            ParallelRows.For(h, y =>
+            {
+                for (int i = y * w; i < (y + 1) * w; i++)
+                {
+                    // No-data depends on the elevation window alone, so it is the same in every shade.
+                    double sum = 0;
+                    foreach (float[] shade in shades) sum += shade[i];
+                    output.Samples[i] = (float)(sum / shades.Length);
+                }
+            });
             return output;
         }
 
@@ -90,7 +83,7 @@ namespace RasterField.Rendering
             double range = stats.Maximum - stats.Minimum;
 
             var image = new RasterImage(elevation.Width, elevation.Height);
-            for (int y = 0; y < elevation.Height; y++)
+            ParallelRows.For(elevation.Height, y =>
             {
                 for (int x = 0; x < elevation.Width; x++)
                 {
@@ -112,7 +105,7 @@ namespace RasterField.Rendering
 
                     image.SetPixel(x, y, new ColorRgba(r, g, b));
                 }
-            }
+            });
             return image;
         }
 

@@ -77,7 +77,6 @@ namespace RasterField.Rasters
                 result.Samples[p] = anyNoData ? float.NaN : (float)root.Evaluate(values);
             }
 
-            result.InvalidateStatistics();
             return result;
         }
 

@@ -51,6 +51,9 @@ namespace RasterField.Rasters
         /// <summary>The affine coefficients <c>(A, B, C, D, E, F)</c>.</summary>
         public (double A, double B, double C, double D, double E, double F) GeoTransform => (_a, _b, _c, _d, _e, _f);
 
+        /// <summary>Ground length of one cell along its column and row axes (also correct for rotated rasters).</summary>
+        public (double X, double Y) CellSize => (Math.Sqrt(_b * _b + _e * _e), Math.Sqrt(_c * _c + _f * _f));
+
         /// <summary><see langword="true"/> when world→pixel mapping is possible (non-degenerate cells).</summary>
         public bool IsInvertible => _invertible;
 

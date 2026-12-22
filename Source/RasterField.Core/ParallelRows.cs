@@ -28,5 +28,16 @@ namespace RasterField
                 row(y);
             }
         }
+
+        /// <summary>
+        /// Maps consecutive blocks of rows in parallel and returns their results in row order, for
+        /// reductions. The block size is fixed, so the outcome does not depend on the processor count.
+        /// </summary>
+        public static T[] Blocks<T>(int height, Func<int, int, T> block)
+        {
+            var results = new T[(height + Threshold - 1) / Threshold];
+            Parallel.For(0, results.Length, i => results[i] = block(i * Threshold, Math.Min(height, (i + 1) * Threshold)));
+            return results;
+        }
     }
 }

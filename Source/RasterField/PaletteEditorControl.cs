@@ -165,7 +165,6 @@ namespace RasterField
                 double x = ToX(s.Position);
                 bool sel = i == _selected;
 
-                var marker = new Point(x, MarkerY);
                 var geo = new StreamGeometry();
                 using (var g = geo.Open())
                 {

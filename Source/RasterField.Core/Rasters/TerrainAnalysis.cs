@@ -1,5 +1,4 @@
 using System;
-using System.Threading.Tasks;
 
 namespace RasterField.Rasters
 {
@@ -41,9 +40,9 @@ namespace RasterField.Rasters
         /// <summary>Computes slope (steepness), in <paramref name="units"/>.</summary>
         public static Raster Slope(Raster elevation, double cellSizeX, double cellSizeY, SlopeUnits units = SlopeUnits.Degrees, double zFactor = 1.0)
         {
-            return Compute(elevation, cellSizeX, cellSizeY, (dzdx, dzdy) =>
+            return Compute(elevation, cellSizeX, cellSizeY, (in Window3x3 z) =>
             {
-                dzdx *= zFactor; dzdy *= zFactor;
+                var (dzdx, dzdy) = Gradient(z, cellSizeX, cellSizeY, zFactor);
                 double riseRun = Math.Sqrt(dzdx * dzdx + dzdy * dzdy);
                 return units == SlopeUnits.Percent ? riseRun * 100.0 : Math.Atan(riseRun) * 180.0 / Math.PI;
             });
@@ -55,8 +54,9 @@ namespace RasterField.Rasters
         /// </summary>
         public static Raster Aspect(Raster elevation, double cellSizeX, double cellSizeY)
         {
-            return Compute(elevation, cellSizeX, cellSizeY, (dzdx, dzdy) =>
+            return Compute(elevation, cellSizeX, cellSizeY, (in Window3x3 z) =>
             {
+                var (dzdx, dzdy) = Gradient(z, cellSizeX, cellSizeY, 1.0);
                 if (dzdx == 0 && dzdy == 0) return -1.0;
                 double aspect = Math.Atan2(dzdy, -dzdx) * 180.0 / Math.PI;
                 // Convert from mathematical (CCW from east) to compass (CW from north) bearing.
@@ -78,17 +78,15 @@ namespace RasterField.Rasters
             double zenithRad = (90.0 - altitudeDegrees) * Math.PI / 180.0;
             double azimuthRad = azimuthDegrees * Math.PI / 180.0;
             double cosZenith = Math.Cos(zenithRad), sinZenith = Math.Sin(zenithRad);
+            double cosAzimuth = Math.Cos(azimuthRad), sinAzimuth = Math.Sin(azimuthRad);
 
-            return Compute(elevation, cellSizeX, cellSizeY, (dzdx, dzdy) =>
+            return Compute(elevation, cellSizeX, cellSizeY, (in Window3x3 z) =>
             {
-                dzdx *= zFactor; dzdy *= zFactor;
-                double slopeRad = Math.Atan(Math.Sqrt(dzdx * dzdx + dzdy * dzdy));
-                // Both angles are compass bearings; row coordinates increase southwards.
-                double aspectRad = (dzdx == 0 && dzdy == 0) ? 0.0 : Math.Atan2(-dzdx, dzdy);
-
-                double shade = cosZenith * Math.Cos(slopeRad) + sinZenith * Math.Sin(slopeRad) * Math.Cos(azimuthRad - aspectRad);
-                if (shade < 0) shade = 0;
-                return shade * 255.0;
+                var (dzdx, dzdy) = Gradient(z, cellSizeX, cellSizeY, zFactor);
+                // cosZ·cos(slope) + sinZ·sin(slope)·cos(azimuth − aspect) with slope = atan(|∇z|) and
+                // aspect = atan2(−dzdx, dzdy) (rows increase southwards), reduced to algebra.
+                double shade = (cosZenith + sinZenith * (cosAzimuth * dzdy - sinAzimuth * dzdx)) / Math.Sqrt(1 + dzdx * dzdx + dzdy * dzdy);
+                return shade < 0 ? 0 : shade * 255.0;
             });
         }
 
@@ -108,90 +106,45 @@ namespace RasterField.Rasters
         /// </summary>
         public static Raster Curvature(Raster elevation, double cellSizeX, double cellSizeY, CurvatureType type = CurvatureType.General)
         {
-            if (elevation == null) throw new ArgumentNullException(nameof(elevation));
-            if (cellSizeX <= 0 || cellSizeY <= 0) throw new ArgumentOutOfRangeException(nameof(cellSizeX), "Cell sizes must be positive.");
-
-            int w = elevation.Width, h = elevation.Height;
-            var output = new Raster(w, h, double.NaN);
-
             double cx2 = cellSizeX * cellSizeX, cy2 = cellSizeY * cellSizeY;
-
-            void ComputeRow(int r)
+            return Compute(elevation, cellSizeX, cellSizeY, (in Window3x3 z) =>
             {
-                for (int c = 0; c < w; c++)
-                {
-                    if (!TryGetWindow(elevation, c, r, out Window3x3 z))
-                    {
-                        output.SetValueFast(r, c, float.NaN);
-                        continue;
-                    }
+                // z[0..8] row-major 3x3 (Z1..Z9 in Zevenbergen & Thorne's own numbering).
+                double d = ((z.Z3 + z.Z5) / 2.0 - z.Z4) / cx2;
+                double e = ((z.Z1 + z.Z7) / 2.0 - z.Z4) / cy2;
+                double f = (-z.Z0 + z.Z2 + z.Z6 - z.Z8) / (4.0 * cellSizeX * cellSizeY);
+                double g = (z.Z5 - z.Z3) / (2.0 * cellSizeX);
+                double h = (z.Z1 - z.Z7) / (2.0 * cellSizeY);
 
-                    // z[0..8] row-major 3x3 (Z1..Z9 in Zevenbergen & Thorne's own numbering).
-                    double d = ((z.Z3 + z.Z5) / 2.0 - z.Z4) / cx2;
-                    double e = ((z.Z1 + z.Z7) / 2.0 - z.Z4) / cy2;
-                    double f = (-z.Z0 + z.Z2 + z.Z6 - z.Z8) / (4.0 * cellSizeX * cellSizeY);
-                    double g = (z.Z5 - z.Z3) / (2.0 * cellSizeX);
-                    double hh = (z.Z1 - z.Z7) / (2.0 * cellSizeY);
-
-                    double general = -2.0 * (d + e);
-                    double value;
-                    double gh2 = g * g + hh * hh;
-
-                    if (type == CurvatureType.General)
-                    {
-                        value = general;
-                    }
-                    else if (gh2 < 1e-12)
-                    {
-                        value = general / 2.0; // directional average over all approach angles (see remarks)
-                    }
-                    else if (type == CurvatureType.Profile)
-                    {
-                        value = -2.0 * (d * g * g + e * hh * hh + f * g * hh) / gh2;
-                    }
-                    else // Plan
-                    {
-                        value = -2.0 * (d * hh * hh + e * g * g - f * g * hh) / gh2;
-                    }
-
-                    output.SetValueFast(r, c, (float)value);
-                }
-            }
-
-            ParallelRows.For(h, ComputeRow);
-
-            output.InvalidateStatistics();
-            return output;
+                double general = -2.0 * (d + e);
+                double gh2 = g * g + h * h;
+                if (type == CurvatureType.General) return general;
+                if (gh2 < 1e-12) return general / 2.0; // directional average over all approach angles (see remarks)
+                return type == CurvatureType.Profile
+                    ? -2.0 * (d * g * g + e * h * h + f * g * h) / gh2
+                    : -2.0 * (d * h * h + e * g * g - f * g * h) / gh2;
+            });
         }
 
-        private static Raster Compute(Raster elevation, double cellSizeX, double cellSizeY, Func<double, double, double> derive)
+        private delegate double Derive(in Window3x3 z);
+
+        /// <summary>Horn's gradient: z[0..8] = a..i, row-major 3&#215;3 (a b c / d e f / g h i).</summary>
+        private static (double Dzdx, double Dzdy) Gradient(in Window3x3 z, double cellSizeX, double cellSizeY, double zFactor) => (
+            ((z.Z2 + 2 * z.Z5 + z.Z8) - (z.Z0 + 2 * z.Z3 + z.Z6)) / (8 * cellSizeX) * zFactor,
+            ((z.Z6 + 2 * z.Z7 + z.Z8) - (z.Z0 + 2 * z.Z1 + z.Z2)) / (8 * cellSizeY) * zFactor);
+
+        private static Raster Compute(Raster elevation, double cellSizeX, double cellSizeY, Derive derive)
         {
             if (elevation == null) throw new ArgumentNullException(nameof(elevation));
             if (cellSizeX <= 0 || cellSizeY <= 0) throw new ArgumentOutOfRangeException(nameof(cellSizeX), "Cell sizes must be positive.");
 
             int w = elevation.Width, h = elevation.Height;
             var output = new Raster(w, h, double.NaN);
-
-            void ComputeRow(int r)
+            ParallelRows.For(h, r =>
             {
                 for (int c = 0; c < w; c++)
-                {
-                    if (!TryGetWindow(elevation, c, r, out Window3x3 z))
-                    {
-                        output.SetValueFast(r, c, float.NaN);
-                        continue;
-                    }
-
-                    // Horn's method: z[0..8] = a..i, row-major 3x3 (a b c / d e f / g h i)
-                    double dzdx = ((z.Z2 + 2 * z.Z5 + z.Z8) - (z.Z0 + 2 * z.Z3 + z.Z6)) / (8 * cellSizeX);
-                    double dzdy = ((z.Z6 + 2 * z.Z7 + z.Z8) - (z.Z0 + 2 * z.Z1 + z.Z2)) / (8 * cellSizeY);
-                    output.SetValueFast(r, c, (float)derive(dzdx, dzdy));
-                }
-            }
-
-            ParallelRows.For(h, ComputeRow);
-
-            output.InvalidateStatistics();
+                    output.SetValueFast(r, c, TryGetWindow(elevation, c, r, out Window3x3 z) ? (float)derive(z) : float.NaN);
+            });
             return output;
         }
 
@@ -229,25 +182,14 @@ namespace RasterField.Rasters
         /// </summary>
         private readonly struct Window3x3
         {
-            public Window3x3(
-                double z0, double z1, double z2,
-                double z3, double z4, double z5,
-                double z6, double z7, double z8)
+            public readonly double Z0, Z1, Z2, Z3, Z4, Z5, Z6, Z7, Z8;
+
+            public Window3x3(double z0, double z1, double z2, double z3, double z4, double z5, double z6, double z7, double z8)
             {
                 Z0 = z0; Z1 = z1; Z2 = z2;
                 Z3 = z3; Z4 = z4; Z5 = z5;
                 Z6 = z6; Z7 = z7; Z8 = z8;
             }
-
-            public double Z0 { get; }
-            public double Z1 { get; }
-            public double Z2 { get; }
-            public double Z3 { get; }
-            public double Z4 { get; }
-            public double Z5 { get; }
-            public double Z6 { get; }
-            public double Z7 { get; }
-            public double Z8 { get; }
         }
 
         private static int Clamp(int v, int length) => v < 0 ? 0 : v >= length ? length - 1 : v;

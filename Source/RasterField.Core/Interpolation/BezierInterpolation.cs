@@ -97,7 +97,6 @@ namespace RasterField.Interpolation
                 if (progress != null) progress.Report(Interlocked.Increment(ref done) / (double)total);
             });
 
-            output.InvalidateStatistics();
             return output;
         }
 

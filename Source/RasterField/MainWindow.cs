@@ -55,26 +55,27 @@ namespace RasterField
         private readonly TextBlock _scaleText = new TextBlock { MinWidth = 190 };
         private readonly TextBlock _infoText = new TextBlock { HorizontalAlignment = HorizontalAlignment.Right, TextTrimming = TextTrimming.CharacterEllipsis };
 
-        /// <summary>A tool's floating bar over the map, underlined in the tool's own colour.</summary>
+        /// <summary>A tool's floating bar over the map, outlined in the tool's own colour.</summary>
         private static Border ToolBar(Color line) => new Border
         {
-            Background = AppTheme.BarBackground,
+            Classes = { "floating" },
             BorderBrush = new SolidColorBrush(line),
-            BorderThickness = new Thickness(0, 0, 0, 2),
-            Padding = new Thickness(10, 6),
-            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(12, 8),
+            Margin = new Thickness(12),
+            MaxWidth = 640,
+            HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Top,
             IsVisible = false,
         };
 
         private readonly Border _clipBar = ToolBar(Color.FromRgb(255, 210, 0));
         private readonly TextBlock _clipTitleText = new TextBlock { Text = T("Clip tool —"), FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-        private readonly TextBlock _clipInfoText = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
+        private readonly TextBlock _clipInfoText = new TextBlock { TextWrapping = TextWrapping.Wrap };
         private readonly Button _clipCropBtn = new Button { Content = T("Crop → new layer"), IsEnabled = false };
 
         private readonly Border _pathBar = ToolBar(Color.FromRgb(80, 200, 255));
         private readonly TextBlock _pathTitleText = new TextBlock { FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-        private readonly TextBlock _pathInfoText = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        private readonly TextBlock _pathInfoText = new TextBlock { TextWrapping = TextWrapping.Wrap };
 
         private readonly ComboBox _bandBox = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
         private readonly Border _bandGroup = new Border(); // wraps the band header+box; hidden for single-band datasets
@@ -83,8 +84,7 @@ namespace RasterField
 
         private readonly TextBlock _busyText = new TextBlock
         {
-            Foreground = Brushes.White,
-            FontWeight = FontWeight.Bold,
+            FontWeight = FontWeight.SemiBold,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -94,6 +94,7 @@ namespace RasterField
             IsVisible = false,
             IsHitTestVisible = true,
         };
+        private readonly ProgressBar _busyProgress = new ProgressBar { Height = 3, MinHeight = 3 };
         private readonly Button _busyCancelButton = new Button
         {
             Content = T("Cancel"),
@@ -161,6 +162,7 @@ namespace RasterField
             Application.Current!.ActualThemeVariantChanged += (_, _) => ApplyTheme();
 
             KeyDown += OnWindowKeyDown;
+            DragDrop.SetAllowDrop(this, true);
             AddHandler(DragDrop.DropEvent, OnDrop);
             AddHandler(DragDrop.DragOverEvent, (_, e) => e.DragEffects =
                 e.Data.Contains(DataFormats.Files) ? DragDropEffects.Copy : DragDropEffects.None);
@@ -184,8 +186,6 @@ namespace RasterField
             if (_leftPanelBorder != null) _leftPanelBorder.Background = AppTheme.PanelBackground;
             if (_statusBarHost != null) _statusBarHost.Background = AppTheme.PanelBackground;
             foreach (var t in new[] { _coordText, _cellText, _valueText, _scaleText, _infoText }) t.Foreground = AppTheme.TextSecondary;
-            _clipBar.Background = AppTheme.BarBackground;
-            _pathBar.Background = AppTheme.BarBackground;
             _clipTitleText.Foreground = AppTheme.Accent;
             _clipInfoText.Foreground = AppTheme.TextPrimary;
             _pathTitleText.Foreground = AppTheme.Accent;
@@ -200,12 +200,7 @@ namespace RasterField
         {
             _settings.Theme = mode;
             _settings.Save();
-            Application.Current!.RequestedThemeVariant = mode switch
-            {
-                ThemeMode.Light => Avalonia.Styling.ThemeVariant.Light,
-                ThemeMode.Dark => Avalonia.Styling.ThemeVariant.Dark,
-                _ => Avalonia.Styling.ThemeVariant.Default,
-            };
+            Application.Current!.RequestedThemeVariant = mode.ToVariant();
         }
 
         /// <summary>Releases background analysis work, rendered bitmaps and streaming readers.</summary>
@@ -274,6 +269,7 @@ namespace RasterField
 
         private void RebuildRecentMenu()
         {
+            RebuildEmptyStateRecent();
             if (_recentMenu != null)
             {
                 _recentMenu.Items.Clear();
@@ -329,10 +325,10 @@ namespace RasterField
                 Spacing = 20,
                 Margin = new Thickness(12, 4),
             };
-            foreach (var t in new[] { _coordText, _cellText, _valueText, _scaleText })
+            foreach (var t in new[] { _scaleText, _coordText, _cellText, _valueText })
             {
                 t.FontSize = AppTheme.FontCaption;
-                t.FontFeatures = new FontFeatureCollection { FontFeature.Parse("tnum") }; // tabular digits: the readout does not jitter
+                t.FontFeatures = AppTheme.TabularDigits; // tabular digits: the readout does not jitter
                 panel.Children.Add(t);
             }
             _coordText.MinWidth = 230; _cellText.MinWidth = 110; _valueText.MinWidth = 130; _scaleText.MinWidth = 170;
@@ -353,12 +349,7 @@ namespace RasterField
             cancelBtn.Click += (_, _) => SetClipToolActive(false);
             _clipCropBtn.Click += async (_, _) => await CropSelectionAsync();
 
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-            row.Children.Add(_clipTitleText);
-            row.Children.Add(_clipInfoText);
-            row.Children.Add(_clipCropBtn);
-            row.Children.Add(cancelBtn);
-            _clipBar.Child = row;
+            _clipBar.Child = ToolBarContent(_clipTitleText, _clipInfoText, _clipCropBtn, cancelBtn);
             return _clipBar;
         }
 
@@ -375,12 +366,18 @@ namespace RasterField
         private Border BuildBusyOverlay()
         {
             _busyCancelButton.Click += (_, _) => CancelBusyOperation();
-            _busyOverlay.Child = new StackPanel
+            _busyOverlay.Child = new Border
             {
-                Spacing = 14,
+                Classes = { "floating" },
+                Padding = new Thickness(24, 18),
+                MinWidth = 260,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
-                Children = { _busyText, _busyCancelButton },
+                Child = new StackPanel
+                {
+                    Spacing = 14,
+                    Children = { _busyText, _busyProgress, _busyCancelButton },
+                },
             };
             return _busyOverlay;
         }
@@ -397,8 +394,34 @@ namespace RasterField
             _busyText.Text = message ?? T("Working…");
             _busyCancelButton.IsVisible = busy && cancellation != null;
             _busyCancelButton.IsEnabled = busy && cancellation is { IsCancellationRequested: false };
+            _busyProgress.IsIndeterminate = busy; // an animation left running would keep redrawing the window
             _busyOverlay.IsVisible = busy;
             if (_mainShell != null) _mainShell.IsEnabled = !busy;
+        }
+
+        /// <summary>
+        /// Computes off the UI thread under the busy overlay, then hands the result to <paramref name="done"/>
+        /// with the overlay gone. An exception in either step ends in a dialog titled <paramref name="failedTitle"/>;
+        /// the overlay offers Cancel when there is a <paramref name="cancelledText"/> to show for it.
+        /// </summary>
+        private Task RunBusyAsync<TResult>(string busyText, string failedTitle, string? cancelledText,
+            Func<CancellationToken, TResult> compute, Action<TResult> done) =>
+            RunBusyAsync(busyText, failedTitle, cancelledText, token => Task.Run(() => compute(token), token),
+                result => { done(result); return Task.CompletedTask; });
+
+        private async Task RunBusyAsync<TResult>(string busyText, string failedTitle, string? cancelledText,
+            Func<CancellationToken, Task<TResult>> compute, Func<TResult, Task> done, bool cancellable = true)
+        {
+            using var cancellation = cancellable && cancelledText != null ? new CancellationTokenSource() : null;
+            SetBusy(true, busyText, cancellation);
+            try
+            {
+                TResult result = await compute(cancellation?.Token ?? CancellationToken.None);
+                SetBusy(false);
+                await done(result);
+            }
+            catch (OperationCanceledException) when (cancelledText != null) { SetBusy(false); Flash(cancelledText); }
+            catch (Exception ex) { SetBusy(false); await MessageAsync(failedTitle, ex.Message); }
         }
 
         private void CancelBusyOperation()
@@ -423,11 +446,9 @@ namespace RasterField
             string text = $"{rect.Value.Width} × {rect.Value.Height} px";
             if (_view.Document != null)
             {
-                var (_, b, c, _, e, f) = _view.Document.GeoReference.GeoTransform;
-                double worldW = Math.Sqrt(b * b + e * e) * rect.Value.Width;
-                double worldH = Math.Sqrt(c * c + f * f) * rect.Value.Height;
+                var (cellX, cellY) = _view.Document.GeoReference.CellSize;
                 string unit = _view.Document.Header.CoordinateSpace.EffectiveUnits;
-                text += L.F("  ({0:0.##} × {1:0.##} {2}) — drag the handles to adjust", worldW, worldH, L.UnitName(unit));
+                text += L.F("  ({0:0.##} × {1:0.##} {2}) — drag the handles to adjust", cellX * rect.Value.Width, cellY * rect.Value.Height, L.UnitName(unit));
             }
             _clipInfoText.Text = text;
         }
@@ -438,15 +459,11 @@ namespace RasterField
             if (rect == null || _view.Document == null) return;
             var doc = _view.Document;
 
-            SetBusy(true, T("Cropping…"));
-            try
+            await RunBusyAsync(T("Cropping…"), T("Clip failed"), null, _ => doc.Clip(rect.Value.X, rect.Value.Y, rect.Value.Width, rect.Value.Height), clip =>
             {
-                var clip = await Task.Run(() => doc.Clip(rect.Value.X, rect.Value.Y, rect.Value.Width, rect.Value.Height));
-                SetBusy(false);
-                await PerformClipAndSaveAsync(clip);
+                AddComputedLayer(clip, "_clip", "Clip");
                 SetClipToolActive(false);
-            }
-            catch (Exception ex) { SetBusy(false); await MessageAsync(T("Clip failed"), ex.Message); }
+            });
         }
 
         // ---- populate & wire -------------------------------------------------------
@@ -590,43 +607,38 @@ namespace RasterField
                 ? await StorageProvider.TryGetFolderFromPathAsync(_settings.LastOpenDirectory)
                 : null;
 
+        /// <summary>The platform's Open panel; the local paths chosen (none when cancelled).</summary>
+        private async Task<List<string>> PickFilesAsync(string title, IReadOnlyList<FilePickerFileType> types, bool multiple = false) =>
+            LocalPaths(await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = title,
+                AllowMultiple = multiple,
+                SuggestedStartLocation = await StartFolderAsync(),
+                FileTypeFilter = types,
+            }));
+
+        internal static List<string> LocalPaths(IEnumerable<IStorageItem>? items) =>
+            (items ?? Enumerable.Empty<IStorageItem>()).Select(f => f.TryGetLocalPath()).OfType<string>().Where(p => p.Length > 0).ToList();
+
         private async Task OpenDialogAsync()
         {
-            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-            {
-                Title = T("Open raster dataset"),
-                AllowMultiple = false,
-                SuggestedStartLocation = await StartFolderAsync(),
-                FileTypeFilter = FileTypes.OpenRaster,
-            });
-            var path = files.Count > 0 ? files[0].TryGetLocalPath() : null;
-            if (!string.IsNullOrEmpty(path)) OpenDataset(path!);
+            foreach (string path in await PickFilesAsync(T("Open raster dataset"), FileTypes.OpenRaster)) OpenDataset(path);
         }
 
         private async void OnDrop(object? sender, DragEventArgs e) =>
-            await OpenPathsAsync((e.Data.GetFiles() ?? Enumerable.Empty<IStorageItem>())
-                .Select(f => f.TryGetLocalPath()).Where(p => !string.IsNullOrEmpty(p)).Select(p => p!).ToList());
+            await OpenPathsAsync(LocalPaths(e.Data.GetFiles()));
 
         // ---- layers --------------------------------------------------------------
 
         private async Task AddLayerDialogAsync()
         {
-            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            foreach (string path in await PickFilesAsync(T("Add layer(s) — raster (.ers, .tif, .tiff) or vector (.erv, .geojson, .csv)"), FileTypes.OpenLayer, multiple: true))
             {
-                Title = T("Add layer(s) — raster (.ers, .tif, .tiff) or vector (.erv, .geojson, .csv)"),
-                AllowMultiple = true,
-                SuggestedStartLocation = await StartFolderAsync(),
-                FileTypeFilter = FileTypes.OpenLayer,
-            });
-            foreach (var f in files)
-            {
-                var path = f.TryGetLocalPath();
-                if (string.IsNullOrEmpty(path)) continue;
                 try
                 {
-                    if (IsVectorFile(path!)) AddVectorFromFile(path!);
-                    else _view.AddLayerFromPath(path!, CurrentPalette());
-                    RememberOpened(path!);
+                    if (IsVectorFile(path)) AddVectorFromFile(path);
+                    else _view.AddLayerFromPath(path, CurrentPalette());
+                    RememberOpened(path);
                 }
                 catch (Exception ex) { await MessageAsync(T("Add layer failed"), $"{Path.GetFileName(path)}: {ex.Message}"); }
             }
@@ -809,16 +821,11 @@ namespace RasterField
                 };
 
                 InspectionReportWriter.EnsureFontResolver();
-                SetBusy(true, T("Creating PDF report…"));
-                await Task.Run(() => InspectionReportWriter.Write(path!, report));
-                SetBusy(false);
-                Flash(L.F("PDF report written: {0}", Path.GetFileName(path)));
+                await RunBusyAsync(T("Creating PDF report…"), T("Report export failed"), null,
+                    _ => { InspectionReportWriter.Write(path!, report); return true; },
+                    _ => Flash(L.F("PDF report written: {0}", Path.GetFileName(path))));
             }
-            catch (Exception ex)
-            {
-                SetBusy(false);
-                await MessageAsync(T("Report export failed"), ex.Message);
-            }
+            catch (Exception ex) { await MessageAsync(T("Report export failed"), ex.Message); }
         }
 
         private static byte[] CaptureControlPng(Control control)
@@ -1000,19 +1007,7 @@ namespace RasterField
 
         private async Task FillNoDataAsync()
         {
-            if (_view.Document == null)
-            {
-                await MessageAsync(T("Fill no-data gaps"), T("Open a dataset first."));
-                return;
-            }
-            if (_view.Raster == null)
-            {
-                await MessageAsync(T("Fill no-data gaps"),
-                    _view.IsStreaming
-                        ? T("This dataset is large and is shown in streaming mode, so it is never fully loaded into memory. Clip a smaller region first (Tools ▸ Clip tool), then run this on the clipped layer.")
-                        : T("The raster is not loaded."));
-                return;
-            }
+            if (await TryGetLoadedRasterAsync(T("Fill no-data gaps")) == null || _view.Raster == null || _view.Document == null) return;
 
             // Only cells within the convex hull of the valid data count as real "gaps" — the
             // no-data margin outside the data's actual footprint (a rotated scene's background
@@ -1028,19 +1023,18 @@ namespace RasterField
             if (choice == null) return;
 
             var raster = _view.Raster;
-            SetBusy(true, T("Filling no-data gaps…"));
-            Raster filled = await Task.Run(() => choice.Value.Method == FillMethod.Nearest
+            await RunBusyAsync(T("Filling no-data gaps…"), T("Fill no-data gaps"), null, _ => choice.Value.Method == FillMethod.Nearest
                 ? NoDataFiller.FillNearest(raster)
-                : NoDataFiller.FillInverseDistanceWeighted(raster, choice.Value.MaxSearchDistance, choice.Value.SmoothingIterations));
-            SetBusy(false);
+                : NoDataFiller.FillInverseDistanceWeighted(raster, choice.Value.MaxSearchDistance, choice.Value.SmoothingIterations), filled =>
+            {
+                _view.Document.ReplaceBand(0, filled);
+                _view.RefreshFromDocument();
+                _legend.SetColorizer(_view.Colorizer, UnitLabel());
 
-            _view.Document.ReplaceBand(0, filled);
-            _view.RefreshFromDocument();
-            _legend.SetColorizer(_view.Colorizer, UnitLabel());
-
-            // Every in-hull gap is now guaranteed filled (see NoDataFiller's remarks) — anything
-            // still no-data afterwards is, by construction, outside the data's footprint.
-            Flash(L.F("Filled all {0:N0} gap cell(s) within the data's footprint.", gaps));
+                // Every in-hull gap is now guaranteed filled (see NoDataFiller's remarks) — anything
+                // still no-data afterwards is, by construction, outside the data's footprint.
+                Flash(L.F("Filled all {0:N0} gap cell(s) within the data's footprint.", gaps));
+            });
         }
 
         private async Task<(FillMethod Method, int MaxSearchDistance, int SmoothingIterations)?> ShowFillNoDataDialogAsync(long gapCount)
@@ -1082,14 +1076,9 @@ namespace RasterField
             if (extent == null) return;
 
             var doc = _view.Document;
-            SetBusy(true, T("Cropping…"));
-            try
-            {
-                var clip = await Task.Run(() => doc.ClipToWorldExtent(extent.Value.MinX, extent.Value.MinY, extent.Value.MaxX, extent.Value.MaxY));
-                SetBusy(false);
-                await PerformClipAndSaveAsync(clip);
-            }
-            catch (Exception ex) { SetBusy(false); await MessageAsync(T("Clip failed"), ex.Message); }
+            await RunBusyAsync(T("Cropping…"), T("Clip failed"), null,
+                _ => doc.ClipToWorldExtent(extent.Value.MinX, extent.Value.MinY, extent.Value.MaxX, extent.Value.MaxY),
+                clip => AddComputedLayer(clip, "_clip", "Clip"));
         }
 
         private async Task<(double MinX, double MinY, double MaxX, double MaxY)?> ShowClipExtentDialogAsync(
@@ -1110,37 +1099,37 @@ namespace RasterField
                 null, width: 380);
         }
 
-        private async Task PerformClipAndSaveAsync(ErsDocument clip) => await PerformDerivedSaveAsync(clip, "_clip", "Clip");
-
         /// <summary>
         /// Adds a computed result (a clip, a terrain/band-math/mosaic raster, …) as a new derived
         /// layer in memory — nothing is written until the user saves it (the layer card's ⤓, or
         /// Layer ▸ Save active layer).
         /// </summary>
-        private Task PerformDerivedSaveAsync(ErsDocument result, string suggestedSuffix, string label)
+        private void AddComputedLayer(ErsDocument result, string suffix, string label)
         {
             string source = _view.ActiveLayer?.Name ?? SuggestName();
-            string name = source + suggestedSuffix;
-            AddDerivedRasterLayer(result, name, L.F("{0} of {1}", T(label), source));
-            return Task.CompletedTask;
+            AddDerivedRasterLayer(result, source + suffix, L.F("{0} of {1}", T(label), source));
         }
 
         /// <summary>
         /// Wraps a computed single-band result (terrain derivative, band-math output, …) into a
         /// new document sharing the current dataset's exact affine georeference and coordinate system.
         /// </summary>
-        private ErsDocument BuildDerivedDocument(Raster result, ErsDocument? source = null, string description = "Derived result", string? units = null)
+        private ErsDocument BuildDerivedDocument(Raster result, ErsDocument? source = null, string description = "Derived result", string? units = null) =>
+            BuildDerivedDocument(source, ErsCellType.IEEE4ByteReal, double.IsNaN(result.NoDataValue) ? null : result.NoDataValue,
+                new[] { result }, new BandInfo { Value = description, Units = units });
+
+        private ErsDocument BuildDerivedDocument(ErsDocument? source, ErsCellType cellType, double? nullValue, Raster[] rasters, params BandInfo[] bands)
         {
             var doc = source ?? _view.Document ?? throw new InvalidOperationException("No dataset is open.");
             ErsHeader header = ErsHeader.Parse(doc.Header.ToErsText());
             header.DataSetType = ErsDataSetType.ErStorage;
             header.DataFile = null;
             header.HeaderOffset = 0;
-            header.RasterInfo.CellType = ErsCellType.IEEE4ByteReal;
-            header.RasterInfo.NullCellValue = double.IsNaN(result.NoDataValue) ? null : result.NoDataValue;
+            header.RasterInfo.CellType = cellType;
+            header.RasterInfo.NullCellValue = nullValue;
             header.RasterInfo.Bands.Clear();
-            header.RasterInfo.Bands.Add(new BandInfo { Value = description, Units = units });
-            return ErsDocument.Create(header, new[] { result }, doc.GeoReference, doc.CoordinateReferenceWkt);
+            foreach (var band in bands) header.RasterInfo.Bands.Add(band);
+            return ErsDocument.Create(header, rasters, doc.GeoReference, doc.CoordinateReferenceWkt);
         }
 
         /// <summary>
@@ -1163,9 +1152,7 @@ namespace RasterField
                 return null;
             }
 
-            var (_, b, c, _, e, f) = _view.Document.GeoReference.GeoTransform;
-            double cellSizeX = Math.Sqrt(b * b + e * e);
-            double cellSizeY = Math.Sqrt(c * c + f * f);
+            var (cellSizeX, cellSizeY) = _view.Document.GeoReference.CellSize;
             return (_view.Raster, cellSizeX, cellSizeY);
         }
 
@@ -1197,15 +1184,12 @@ namespace RasterField
             }
         }
 
-        private enum TerrainProduct { Slope, Aspect, Hillshade }
-
-        private async Task ComputeTerrainAsync(TerrainProduct product)
+        /// <summary>Runs a parameterless terrain / hydrology recipe on the elevation layer.</summary>
+        private async Task ComputeTerrainAsync(string operation, string toolName, string? busyText = null)
         {
             UseElevationSourceForTerrain();
-            var loaded = await TryGetLoadedRasterAsync(T(product.ToString()));
-            if (loaded == null) return;
-            string op = product.ToString().ToLowerInvariant();
-            await CreateDerivedAsync(new LayerRecipe(op, _view.ActiveLayer!), L.F("Computing {0}…", T(product.ToString())));
+            if (await TryGetLoadedRasterAsync(toolName) == null) return;
+            await CreateDerivedAsync(new LayerRecipe(operation, _view.ActiveLayer!), busyText ?? L.F("Computing {0}…", toolName));
         }
 
         // ---- curvature -------------------------------------------------------------
@@ -1237,24 +1221,6 @@ namespace RasterField
                 null, width: 420);
         }
 
-        // ---- hydrology --------------------------------------------------------------
-
-        private async Task ComputeFlowDirectionAsync()
-        {
-            UseElevationSourceForTerrain();
-            var loaded = await TryGetLoadedRasterAsync(T("Flow direction"));
-            if (loaded == null) return;
-            await CreateDerivedAsync(new LayerRecipe("flowdir", _view.ActiveLayer!), T("Computing flow direction…"));
-        }
-
-        private async Task ComputeFlowAccumulationAsync()
-        {
-            UseElevationSourceForTerrain();
-            var loaded = await TryGetLoadedRasterAsync(T("Flow accumulation"));
-            if (loaded == null) return;
-            await CreateDerivedAsync(new LayerRecipe("flowacc", _view.ActiveLayer!), T("Computing flow accumulation…"));
-        }
-
         // ---- viewshed ----------------------------------------------------------------
 
         private async Task ComputeViewshedAsync()
@@ -1267,21 +1233,10 @@ namespace RasterField
             var options = await ShowViewshedDialogAsync(raster.Width, raster.Height);
             if (options == null) return;
 
-            using var cancellation = new CancellationTokenSource();
-            SetBusy(true, T("Computing viewshed…"), cancellation);
-            try
-            {
-                Raster result = await Task.Run(() => ViewshedAnalysis.Compute(
-                    raster, options.Value.ObserverCol, options.Value.ObserverRow,
-                    options.Value.ObserverHeight, options.Value.TargetHeight, options.Value.MaxDistanceCells,
-                    cancellation.Token), cancellation.Token);
-                SetBusy(false);
-
-                var doc = BuildDerivedDocument(result);
-                await PerformDerivedSaveAsync(doc, "_viewshed", "Viewshed");
-            }
-            catch (OperationCanceledException) { SetBusy(false); Flash(T("Viewshed cancelled.")); }
-            catch (Exception ex) { SetBusy(false); await MessageAsync(T("Viewshed failed"), ex.Message); }
+            var o = options.Value;
+            await RunBusyAsync(T("Computing viewshed…"), T("Viewshed failed"), T("Viewshed cancelled."),
+                token => ViewshedAnalysis.Compute(raster, o.ObserverCol, o.ObserverRow, o.ObserverHeight, o.TargetHeight, o.MaxDistanceCells, token),
+                result => AddComputedLayer(BuildDerivedDocument(result), "_viewshed", "Viewshed"));
         }
 
         private async Task<(int ObserverCol, int ObserverRow, double ObserverHeight, double TargetHeight, int? MaxDistanceCells)?> ShowViewshedDialogAsync(int width, int height)
@@ -1309,74 +1264,12 @@ namespace RasterField
                 null, width: 440);
         }
 
-        // ---- Swiss-style relief shading -----------------------------------------------
-
-        /// <summary>
-        /// Swiss-style relief as a new derived 3-band (true-colour) layer — recomputable from its
-        /// recipe like the other terrain products, saved with the layer card's ⤓ or Layer ▸ Save.
-        /// </summary>
-        private async Task ComputeSwissReliefAsync()
-        {
-            UseElevationSourceForTerrain();
-            var loaded = await TryGetLoadedRasterAsync(T("Swiss-style relief"));
-            if (loaded == null) return;
-            await CreateDerivedAsync(new LayerRecipe("swissrelief", _view.ActiveLayer!), T("Rendering Swiss-style relief…"));
-        }
-
-        /// <summary>
-        /// Wraps a rendered colour image as a 3-band (Red/Green/Blue) 8-bit dataset sharing the
-        /// current document's georeference and coordinate system — a real true-colour raster, not
-        /// a flat image file. Note: the app's own viewer does not yet composite multi-band data as
-        /// true colour on open (see the Band selector in the side panel) — it shows one band at a
-        /// time through the current palette, same as any other multi-band dataset.
-        /// </summary>
+        /// <summary>Wraps a rendered colour image as a georeferenced 3-band (Red/Green/Blue) 8-bit dataset.</summary>
         private ErsDocument BuildRgbDocument(RasterImage image, ErsDocument? source = null)
         {
-            var doc = source ?? _view.Document ?? throw new InvalidOperationException("No dataset is open.");
-            var (originX, originY) = doc.GeoReference.PixelToWorld(0, 0);
-            var (_, b, c, _, e, f) = doc.GeoReference.GeoTransform;
-            double cellSizeX = Math.Sqrt(b * b + e * e);
-            double cellSizeY = Math.Sqrt(c * c + f * f);
-
-            var (r, g, bl) = image.ToRgbBands();
-
-            var header = new ErsHeader
-            {
-                DataSetType = ErsDataSetType.ErStorage,
-                DataType = ErsDataType.Raster,
-                ByteOrder = ErsByteOrder.LsbFirst,
-                CoordinateSpace = new CoordinateSpace
-                {
-                    Datum = doc.Header.CoordinateSpace.Datum,
-                    Projection = doc.Header.CoordinateSpace.Projection,
-                    CoordinateType = doc.Header.CoordinateSpace.CoordinateType,
-                    CoordinateTypeRaw = doc.Header.CoordinateSpace.CoordinateTypeRaw,
-                    Units = doc.Header.CoordinateSpace.Units,
-                    Rotation = doc.Header.CoordinateSpace.Rotation,
-                },
-                RasterInfo = new RasterInfo
-                {
-                    CellType = ErsCellType.Unsigned8BitInteger,
-                    NullCellValue = 0,
-                    CellInfo = new CellInfo { XDimension = cellSizeX, YDimension = cellSizeY },
-                    NrOfLines = r.Height,
-                    NrOfCellsPerLine = r.Width,
-                    NrOfBands = 3,
-                    RegistrationCellX = 0,
-                    RegistrationCellY = 0,
-                    RegistrationCoord = new RegistrationCoord
-                    {
-                        X = originX,
-                        Y = originY,
-                        Kind = doc.Header.RasterInfo.RegistrationCoord?.Kind ?? RegistrationCoordKind.EastingsNorthings,
-                    },
-                },
-            };
-            header.RasterInfo.Bands.Add(new BandInfo { Value = "Red" });
-            header.RasterInfo.Bands.Add(new BandInfo { Value = "Green" });
-            header.RasterInfo.Bands.Add(new BandInfo { Value = "Blue" });
-
-            return ErsDocument.Create(header, new[] { r, g, bl });
+            var (r, g, b) = image.ToRgbBands();
+            return BuildDerivedDocument(source, ErsCellType.Unsigned8BitInteger, 0, new[] { r, g, b },
+                new BandInfo { Value = "Red" }, new BandInfo { Value = "Green" }, new BandInfo { Value = "Blue" });
         }
 
         private static void SaveImageAsPng(RasterImage image, string path)
@@ -1418,70 +1311,34 @@ namespace RasterField
 
         private async Task MosaicAsync()
         {
-            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-            {
-                Title = T("Select rasters to mosaic (2 or more)"),
-                AllowMultiple = true,
-                FileTypeFilter = FileTypes.OpenRaster,
-            });
-
-            var paths = files.Select(f => f.TryGetLocalPath()).Where(p => !string.IsNullOrEmpty(p)).Select(p => p!).ToList();
+            var paths = await PickFilesAsync(T("Select rasters to mosaic (2 or more)"), FileTypes.OpenRaster, multiple: true);
             if (paths.Count < 2)
             {
                 if (paths.Count == 1) await MessageAsync(T("Mosaic rasters"), T("Select at least two datasets to mosaic."));
                 return;
             }
 
-            List<ErsDocument> docs;
-            using (var loadingCancellation = new CancellationTokenSource())
+            List<ErsDocument>? docs = null;
+            await RunBusyAsync(T("Loading rasters…"), T("Mosaic rasters"), T("Mosaic loading cancelled."), token =>
             {
-                SetBusy(true, T("Loading rasters…"), loadingCancellation);
-                try
+                var loaded = new List<ErsDocument>(paths.Count);
+                foreach (string path in paths)
                 {
-                    docs = await Task.Run(() =>
-                    {
-                        var loaded = new List<ErsDocument>(paths.Count);
-                        foreach (string path in paths)
-                        {
-                            loadingCancellation.Token.ThrowIfCancellationRequested();
-                            loaded.Add(ErsDocument.Load(path));
-                        }
-                        return loaded;
-                    }, loadingCancellation.Token);
+                    token.ThrowIfCancellationRequested();
+                    try { loaded.Add(ErsDocument.Load(path)); }
+                    catch (Exception ex) { throw new InvalidOperationException(L.F("Could not load one of the selected files: {0}", ex.Message), ex); }
                 }
-                catch (OperationCanceledException)
-                {
-                    SetBusy(false);
-                    Flash(T("Mosaic loading cancelled."));
-                    return;
-                }
-                catch (Exception ex)
-                {
-                    SetBusy(false);
-                    await MessageAsync(T("Mosaic rasters"), L.F("Could not load one of the selected files: {0}", ex.Message));
-                    return;
-                }
-                SetBusy(false);
-            }
+                return loaded;
+            }, loaded => docs = loaded);
+            if (docs == null) return;
 
-            var (_, b, c, _, e, f) = docs[0].GeoReference.GeoTransform;
-            double defaultCellX = Math.Sqrt(b * b + e * e), defaultCellY = Math.Sqrt(c * c + f * f);
-
+            var (defaultCellX, defaultCellY) = docs[0].GeoReference.CellSize;
             var options = await ShowMosaicOptionsDialogAsync(docs.Count, defaultCellX, defaultCellY);
             if (options == null) return;
 
-            using var mergeCancellation = new CancellationTokenSource();
-            SetBusy(true, T("Merging rasters…"), mergeCancellation);
-            try
-            {
-                var mosaic = await Task.Run(() => ErsDocument.Mosaic(docs,
-                    options.Value.CellSizeX, options.Value.CellSizeY, options.Value.OverlapMode,
-                    mergeCancellation.Token), mergeCancellation.Token);
-                SetBusy(false);
-                await PerformDerivedSaveAsync(mosaic, "_mosaic", "Mosaic");
-            }
-            catch (OperationCanceledException) { SetBusy(false); Flash(T("Mosaic cancelled.")); }
-            catch (Exception ex) { SetBusy(false); await MessageAsync(T("Mosaic failed"), ex.Message); }
+            await RunBusyAsync(T("Merging rasters…"), T("Mosaic failed"), T("Mosaic cancelled."),
+                token => ErsDocument.Mosaic(docs, options.Value.CellSizeX, options.Value.CellSizeY, options.Value.OverlapMode, token),
+                mosaic => AddComputedLayer(mosaic, "_mosaic", "Mosaic"));
         }
 
         private async Task<(double CellSizeX, double CellSizeY, MosaicOverlapMode OverlapMode)?> ShowMosaicOptionsDialogAsync(

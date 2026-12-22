@@ -17,11 +17,12 @@ namespace RasterField.Rasters
             Downstream = new int[count];
             InDegree = new int[count];
             Valid = new bool[count];
+            Order = new List<int>(count);
         }
         public int[] Downstream { get; }
         public int[] InDegree { get; }
         public bool[] Valid { get; }
-        public List<int> Order { get; } = new List<int>();
+        public List<int> Order { get; }
 
         public static D8FlowGraph Build(Raster direction, bool[]? include = null)
         {
@@ -46,18 +47,17 @@ namespace RasterField.Rasters
                 graph.Downstream[i] = next;
                 graph.InDegree[next]++;
             }
+            // The order doubles as the work queue: cells are appended once all their inflows are placed.
             var remaining = (int[])graph.InDegree.Clone();
-            var queue = new Queue<int>();
+            var order = graph.Order;
             for (int i = 0; i < remaining.Length; i++)
-                if (graph.Valid[i] && remaining[i] == 0) queue.Enqueue(i);
-            while (queue.Count > 0)
+                if (graph.Valid[i] && remaining[i] == 0) order.Add(i);
+            for (int head = 0; head < order.Count; head++)
             {
-                int cell = queue.Dequeue();
-                graph.Order.Add(cell);
-                int next = graph.Downstream[cell];
-                if (next >= 0 && --remaining[next] == 0) queue.Enqueue(next);
+                int next = graph.Downstream[order[head]];
+                if (next >= 0 && --remaining[next] == 0) order.Add(next);
             }
-            if (graph.Order.Count != validCount)
+            if (order.Count != validCount)
                 throw new ArgumentException("Flow directions contain a cycle; an acyclic drainage network is required.", nameof(direction));
             return graph;
         }

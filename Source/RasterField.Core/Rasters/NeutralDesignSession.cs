@@ -145,8 +145,8 @@ namespace RasterField.Rasters
             double length = Math.Sqrt(dx * dx + dy * dy);
             if (!NeutralCandidateSolver.Finite(length) || length <= 0 || Math.Abs(length - Step) > Math.Max(1e-5, Step * 1e-8))
                 throw new ArgumentException("Candidate does not belong to the current step.", nameof(candidate));
-            var (_, b, c, _, e, f) = Surface.GeoReference.GeoTransform;
-            double cell = Math.Min(Math.Sqrt(b * b + e * e), Math.Sqrt(c * c + f * f));
+            var (cellX, cellY) = Surface.GeoReference.CellSize;
+            double cell = Math.Min(cellX, cellY);
             double spacing = Math.Min(1.0, cell * 0.5);
             double required = Math.Max(2, Math.Ceiling(length / spacing));
             // Resource-limited checking must never masquerade as a fully checked segment.

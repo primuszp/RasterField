@@ -10,8 +10,6 @@ namespace RasterField.Rendering
     /// </summary>
     public static class RgbCompositeRenderer
     {
-        /// <summary>Rows at or above which independent scanlines are rendered concurrently.</summary>
-
         /// <summary>
         /// Renders <paramref name="r"/>/<paramref name="g"/>/<paramref name="b"/> (same
         /// dimensions required) as an RGB image. When <paramref name="autoStretch"/> is
